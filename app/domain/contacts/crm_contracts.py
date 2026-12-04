@@ -4,7 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-Classification = Literal["lead", "customer", "inactive"]
+Classification = Literal["lead", "proposal", "customer", "inactive"]
+LeadStage = Literal["curious", "interested", "qualified", "with_adviser"]
 ServiceInterest = Literal["undecided", "luri", "site", "marketing", "other"]
 
 
@@ -45,6 +46,13 @@ class CustomerItem(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+    lead_stage: LeadStage | None = None
+    lead_reason: str | None = None
+
+
+class LeadNeed(BaseModel):
+    label: str
+    value: str
 
 
 class CustomerDetail(CustomerItem):
@@ -52,6 +60,8 @@ class CustomerDetail(CustomerItem):
     notes: str | None
     can_edit: bool
     can_read_sensitive: bool
+    lead_needs: list[LeadNeed] = Field(default_factory=list)
+    lead_missing: list[str] = Field(default_factory=list)
 
 
 class CustomerList(BaseModel):
@@ -69,6 +79,8 @@ class CrmAssignee(BaseModel):
 
 class CrmSummary(BaseModel):
     leads: int
+    proposals: int = 0
+    stages: dict[str, int] = Field(default_factory=dict)
     customers: int
     inactive: int
     follow_ups_due: int

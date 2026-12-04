@@ -143,6 +143,16 @@ th { color: #6f7891; font-size: 11px; letter-spacing: .04em; text-transform: upp
 .status.lead { background:#f0eaff; color:#6336ad; }
 .status.customer { background:#e6f8f0; color:#087849; }
 .status.inactive { background:#eff1f5; color:#586176; }
+.status.curious { background:#eff1f5; color:#586176; }
+.status.interested { background:#fff4e0; color:#8a5300; }
+.status.qualified { background:#e3f1ff; color:#0b5cad; }
+.status.with_adviser { background:#f0eaff; color:#6336ad; }
+.status.proposal { background:#ffe9f1; color:#a3195b; }
+.crm-metrics { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+.crm-contact-meta small { color:#586176; max-width:260px; }
+.lead-insight dl { display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; margin:8px 0; }
+.lead-insight dt { font-weight:600; }
+.lead-insight dd { margin:0; }
 .crm-pagination { display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:22px; font-size:13px; color:#64748b; }
 .crm-empty { padding:38px 16px; text-align:center; color:#64748b; }
 .crm-dialog { width:min(720px,calc(100% - 24px)); max-height:90dvh; border:1px solid #dbe3ee; border-radius:20px; padding:28px; color:#18223a; box-shadow:0 24px 80px #10192e33; }

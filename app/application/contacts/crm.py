@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 
 from app.application.audit.writer import append_user_audit
 from app.application.contacts.identity import ContactIdentityHasher
+from app.application.contacts.lead_stage import ORDER, LeadInsight, load_insights
 from app.application.contacts.registration import preserve_registration
 from app.domain.contacts.crm_contracts import (
     CrmAssignee,
@@ -12,6 +13,7 @@ from app.domain.contacts.crm_contracts import (
     CustomerItem,
     CustomerList,
     CustomerUpdate,
+    LeadNeed,
 )
 from app.domain.user.contracts import User
 from app.infrastructure.models.contact import ContactModel
@@ -55,7 +57,10 @@ class CrmService:
         )
 
     def _item(
-        self, contact: ContactModel, profile: CustomerProfileModel | None
+        self,
+        contact: ContactModel,
+        profile: CustomerProfileModel | None,
+        insight: LeadInsight | None = None,
     ) -> CustomerItem:
         return CustomerItem(
             id=contact.id,
@@ -73,7 +78,19 @@ class CrmService:
             version=profile.version if profile else 0,
             created_at=contact.created_at,
             updated_at=contact.updated_at,
+            lead_stage=insight.stage if insight else None,
+            lead_reason=insight.reason if insight else None,
         )
+
+    @staticmethod
+    def _stage(
+        profile: CustomerProfileModel | None, insight: LeadInsight | None
+    ) -> str:
+        """Manual classification wins; plain leads take Luri's stage."""
+        manual = profile.classification if profile else "lead"
+        if manual != "lead":
+            return manual
+        return insight.stage if insight else "curious"
 
     def list_customers(
         self,
@@ -82,6 +99,7 @@ class CrmService:
         *,
         classification: str | None,
         status: str,
+        stage: str | None = None,
         due: bool,
         identifier: str | None,
         page: int,
@@ -106,16 +124,29 @@ class CrmService:
                 ContactModel.external_identifier_hash
                 == identity.external_identifier_hash,
             )
-        total = (
-            self.session.scalar(select(func.count()).select_from(query.subquery())) or 0
-        )
-        rows = self.session.execute(
-            query.order_by(ContactModel.created_at.desc(), ContactModel.id)
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        ).all()
+        insights = load_insights(self.session, self.cipher, org)
+        ordered = query.order_by(ContactModel.created_at.desc(), ContactModel.id)
+        if stage:
+            matches = [
+                (c, p)
+                for c, p in self.session.execute(ordered).all()
+                if self._stage(p, insights.get(c.id)) == stage
+            ]
+            total = len(matches)
+            rows = matches[(page - 1) * page_size : page * page_size]
+        else:
+            total = (
+                self.session.scalar(select(func.count()).select_from(query.subquery()))
+                or 0
+            )
+            rows = [
+                (c, p)
+                for c, p in self.session.execute(
+                    ordered.offset((page - 1) * page_size).limit(page_size)
+                ).all()
+            ]
         return CustomerList(
-            items=[self._item(c, p) for c, p in rows],
+            items=[self._item(c, p, insights.get(c.id)) for c, p in rows],
             total=total,
             page=page,
             page_size=page_size,
@@ -126,7 +157,7 @@ class CrmService:
         require_scoped_permission(actor, "contacts.read", org)
         query = self._query(org).where(ContactModel.status == "active")
         counts = {}
-        for classification in ("lead", "customer", "inactive"):
+        for classification in ("lead", "proposal", "customer", "inactive"):
             filtered = query.where(
                 func.coalesce(CustomerProfileModel.classification, "lead")
                 == classification
@@ -147,8 +178,16 @@ class CrmService:
             )
             or 0
         )
+        insights = load_insights(self.session, self.cipher, org)
+        stages = dict.fromkeys(ORDER, 0)
+        for c, p in self.session.execute(query).all():
+            current = self._stage(p, insights.get(c.id))
+            if current in stages:
+                stages[current] += 1
         return CrmSummary(
             leads=counts["lead"],
+            proposals=counts["proposal"],
+            stages=stages,
             customers=counts["customer"],
             inactive=counts["inactive"],
             follow_ups_due=due,
@@ -183,8 +222,16 @@ class CrmService:
             raise CrmNotFound()
         c, p = row
         sensitive = has_permission(actor, "contacts.read_sensitive")
+        insight = load_insights(self.session, self.cipher, org).get(c.id)
         return CustomerDetail(
-            **self._item(c, p).model_dump(),
+            **self._item(c, p, insight).model_dump(),
+            # What the customer said is conversation content: sensitive data only.
+            lead_needs=(
+                [LeadNeed(label=k, value=v) for k, v in insight.needs]
+                if sensitive and insight
+                else []
+            ),
+            lead_missing=insight.missing if insight else [],
             external_identifier=(
                 self.cipher.decrypt(c.external_identifier_ciphertext)
                 if sensitive

@@ -77,8 +77,20 @@ def customers(
     organization_id: UUID,
     actor: Actor,
     service: Service,
-    classification: Literal["lead", "customer", "inactive"] | None = None,
+    classification: Literal["lead", "proposal", "customer", "inactive"] | None = None,
     status: Literal["active", "archived"] = "active",
+    stage: (
+        Literal[
+            "curious",
+            "interested",
+            "qualified",
+            "with_adviser",
+            "proposal",
+            "customer",
+            "inactive",
+        ]
+        | None
+    ) = None,
     due: bool = False,
     identifier: str | None = Query(default=None, max_length=32),
     page: int = Query(default=1, ge=1),
@@ -90,6 +102,7 @@ def customers(
             actor,
             classification=classification,
             status=status,
+            stage=stage,
             due=due,
             identifier=identifier,
             page=page,

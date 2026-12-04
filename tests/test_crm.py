@@ -396,29 +396,22 @@ def test_crm_shows_luri_stage_and_manual_wins(crm):  # type: ignore[no-untyped-d
     assert client.get(f"/organizations/{org}/crm/summary").status_code == 403
 
 
-def test_viewer_sees_stage_but_not_what_customer_said(crm):  # type: ignore[no-untyped-def]
+def test_viewer_sees_stage_but_not_what_customer_said(crm, monkeypatch):  # type: ignore[no-untyped-def]
     from app.application.contacts.lead_stage import LeadInsight
 
-    client, _, actor, _, service = crm
+    client, _, actor, _, _ = crm
     created = client.post(
         f"/organizations/{actor.organization_id}/crm/customers", json=payload()
     ).json()
+    insight = LeadInsight("interested", "Dio Servicio.", [("Servicio", "web")], [])
+    monkeypatch.setattr(
+        "app.application.contacts.crm.load_insights",
+        lambda *_: {UUID_(created["id"]): insight},
+    )
     viewer = actor.model_copy(update={"role": "viewer"})
-    import app.application.contacts.crm as crm_module
-
-    fake = {
-        created["id"]: LeadInsight(
-            "interested", "Dio Servicio.", [("Servicio", "web")], []
-        )
-    }
-    original = crm_module.load_insights
-    crm_module.load_insights = lambda *_: {UUID_(k): v for k, v in fake.items()}
-    try:
-        client.app.dependency_overrides[require_authenticated_user] = lambda: viewer
-        detail = client.get(
-            f"/organizations/{actor.organization_id}/crm/customers/{created['id']}"
-        ).json()
-    finally:
-        crm_module.load_insights = original
+    client.app.dependency_overrides[require_authenticated_user] = lambda: viewer
+    detail = client.get(
+        f"/organizations/{actor.organization_id}/crm/customers/{created['id']}"
+    ).json()
     assert detail["lead_stage"] == "interested"
     assert detail["lead_needs"] == []

@@ -1,45 +1,46 @@
 /* The CRM stores all records through the authenticated, tenant-scoped API. */
 window.LuriCRM = (() => {
-  const stages = {lead: "Prospecto", customer: "Cliente", inactive: "Inactivo"};
+  const stages = {lead: "Prospecto (Luri decide la etapa)", proposal: "Propuesta enviada", customer: "Cliente", inactive: "Inactivo / perdido"};
+  // Effective funnel: manual classification wins, plain leads take Luri's stage.
+  const pipeline = {curious: "Curioso", interested: "Interesado", qualified: "Calificado", with_adviser: "Con asesor", proposal: "Propuesta enviada", customer: "Cliente", inactive: "Inactivo"};
+  const stageOf = item => item.classification !== "lead" ? item.classification : (item.lead_stage || "curious");
   const services = {undecided: "Por definir", luri: "Luri", site: "Kalivur Site", marketing: "Marketing", other: "Otro"};
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"})[c]);
   const date = value => value ? new Intl.DateTimeFormat("es-PE", {dateStyle:"medium", timeStyle:"short"}).format(new Date(value)) : "Sin programar";
   let context, generation = 0, dialog;
-  let filters = {classification:"", status:"active", due:false, page:1};
+  let filters = {stage:"", status:"active", due:false, page:1};
   function close() { generation++; if (dialog) {dialog.close(); dialog.remove(); dialog = null;} }
-  function reset() { close(); filters = {classification:"", status:"active", due:false, page:1}; }
+  function reset() { close(); filters = {stage:"", status:"active", due:false, page:1}; }
   function options(values, selected) { return Object.entries(values).map(([key, value]) => `<option value="${esc(key)}" ${key === selected ? "selected" : ""}>${esc(value)}</option>`).join(""); }
   async function render(org, api, refresh) {
     close();
     const ticket = generation;
     const base = `/organizations/${org}/crm`;
     const query = new URLSearchParams({status:filters.status, page:String(filters.page), page_size:"20", due:String(filters.due)});
-    if (filters.classification) query.set("classification", filters.classification);
+    if (filters.stage) query.set("stage", filters.stage);
     const [summary, result, assignees] = await Promise.all([api(`${base}/summary`), api(`${base}/customers?${query}`), api(`${base}/assignees`)]);
     if (ticket !== generation) return "";
     context = {org, base, api, refresh, summary, assignees, result};
     const names = Object.fromEntries(assignees.map(x=>[x.id,x.name]));
     return `<div class="view-heading"><div><p class="eyebrow">RELACIONES QUE CRECEN</p><h3>Clientes y oportunidades</h3><p class="muted">Toda la información de tus contactos, en un solo lugar.</p></div>${summary.can_create ? '<button class="primary-button compact-button" data-crm="new">+ Nuevo contacto</button>' : ''}</div>
       <div class="metric-grid crm-metrics">
-        <article class="metric-card"><span>Prospectos</span><strong>${summary.leads}</strong><small>Oportunidades por acompañar</small></article>
-        <article class="metric-card"><span>Clientes</span><strong>${summary.customers}</strong><small>Relaciones comerciales activas</small></article>
-        <article class="metric-card"><span>Inactivos</span><strong>${summary.inactive}</strong><small>Contactos sin actividad comercial</small></article>
+        ${[["curious",summary.stages.curious,"Saludaron o preguntaron algo general"],["interested",summary.stages.interested,"Dijeron qué buscan; faltan datos"],["qualified",summary.stages.qualified,"Listos para propuesta"],["with_adviser",summary.stages.with_adviser,"Derivados a tu equipo"],["proposal",summary.proposals,"Marcados por tu equipo"],["customer",summary.customers,"Relaciones comerciales activas"]].map(([key,count,hint])=>`<article class="metric-card stage-card"><span>${esc(pipeline[key])}</span><strong>${count ?? 0}</strong><small>${esc(hint)}</small><button class="crm-link" data-crm="stage" data-stage="${key}">Ver →</button></article>`).join('')}
         <article class="metric-card follow-up"><span>Seguimientos pendientes</span><strong>${summary.follow_ups_due}</strong><button class="crm-link" data-crm="due">Ver pendientes →</button></article>
       </div>
       <article class="panel"><form id="crm-filters" class="crm-filters">
-        <label>Clasificación<select name="classification">${options({"":"Todos",...stages},filters.classification)}</select></label>
+        <label>Etapa<select name="stage">${options({"":"Todas",...pipeline},filters.stage)}</select></label>
         <label>Mostrar<select name="status">${options({active:"Contactos activos",archived:"Archivados"},filters.status)}</select></label>
         <label class="crm-check"><input type="checkbox" name="due" ${filters.due?'checked':''}> Solo seguimientos pendientes</label>
         <button class="secondary-button">Aplicar filtros</button>
       </form><div class="crm-list-heading"><p>${result.total} contactos · Página ${result.page}</p><label>Buscar nombre en esta página<input id="crm-name-filter" type="search" placeholder="Escribe un nombre" maxlength="200"></label></div>
-      <div class="crm-cards">${result.items.length ? result.items.map(item=>`<button class="crm-contact" data-crm="open" data-id="${esc(item.id)}" data-name="${esc(item.display_name || 'Sin nombre')}"><span class="crm-avatar" aria-hidden="true">${esc((item.display_name || '?').slice(0,1).toUpperCase())}</span><span class="crm-contact-main"><strong>${esc(item.display_name || 'Sin nombre')}</strong><span>${esc(services[item.service_interest] || item.service_interest)} · ${esc(item.channel_type)}</span><span>Responsable: ${esc(names[item.assigned_user_id] || 'Sin asignar')}</span></span><span class="crm-contact-meta"><span class="status ${esc(item.classification)}">${esc(stages[item.classification])}</span><span>Seguimiento: ${esc(date(item.next_follow_up_at))}</span><span class="crm-link">Abrir ficha →</span></span></button>`).join('') : '<div class="crm-empty"><h4>No hay contactos con estos filtros</h4><p>Prueba otra clasificación o registra tu primer contacto.</p></div>'}</div>
+      <div class="crm-cards">${result.items.length ? result.items.map(item=>`<button class="crm-contact" data-crm="open" data-id="${esc(item.id)}" data-name="${esc(item.display_name || 'Sin nombre')}"><span class="crm-avatar" aria-hidden="true">${esc((item.display_name || '?').slice(0,1).toUpperCase())}</span><span class="crm-contact-main"><strong>${esc(item.display_name || 'Sin nombre')}</strong><span>${esc(services[item.service_interest] || item.service_interest)} · ${esc(item.channel_type)}</span><span>Responsable: ${esc(names[item.assigned_user_id] || 'Sin asignar')}</span></span><span class="crm-contact-meta"><span class="status ${esc(stageOf(item))}">${esc(pipeline[stageOf(item)])}</span>${item.classification === "lead" && item.lead_reason ? `<small>${esc(item.lead_reason)}</small>` : ''}<span>Seguimiento: ${esc(date(item.next_follow_up_at))}</span><span class="crm-link">Abrir ficha →</span></span></button>`).join('') : '<div class="crm-empty"><h4>No hay contactos con estos filtros</h4><p>Prueba otra clasificación o registra tu primer contacto.</p></div>'}</div>
       <p id="crm-no-match" class="empty" hidden>No hay coincidencias en esta página.</p>
       <div class="crm-pagination"><button class="secondary-button" data-crm="previous" ${result.page<=1?'disabled':''}>← Anterior</button><span>${result.total ? (result.page-1)*20+1 : 0}–${Math.min(result.page*20,result.total)} de ${result.total}</span><button class="secondary-button" data-crm="next" ${!result.has_next?'disabled':''}>Siguiente →</button></div></article>`;
   }
   function mount(root) {
     root.querySelector('#crm-filters')?.addEventListener('submit', event=>{
       event.preventDefault(); const f = new FormData(event.currentTarget);
-      filters={classification:f.get('classification'),status:f.get('status'),due:f.has('due'),page:1};context.refresh();
+      filters={stage:f.get('stage'),status:f.get('status'),due:f.has('due'),page:1};context.refresh();
     });
     root.querySelector('#crm-name-filter')?.addEventListener('input', event=>{
       let matches=0; const term=event.target.value.toLocaleLowerCase('es').trim();
@@ -49,7 +50,8 @@ window.LuriCRM = (() => {
     root.querySelectorAll('[data-crm]').forEach(button=>button.addEventListener('click',async()=>{
       const action=button.dataset.crm;
       if(action==='previous'||action==='next'){filters.page+=action==='next'?1:-1;return context.refresh();}
-      if(action==='due'){filters={classification:'',status:'active',due:true,page:1};return context.refresh();}
+      if(action==='due'){filters={stage:'',status:'active',due:true,page:1};return context.refresh();}
+      if(action==='stage'){filters={stage:button.dataset.stage,status:'active',due:false,page:1};return context.refresh();}
       button.disabled=true;
       try { await open(button.dataset.id || null); }
       catch(error){ const notice=document.querySelector('#portal-notice');notice.textContent=error.message;notice.hidden=false; }
@@ -66,6 +68,7 @@ window.LuriCRM = (() => {
     const localDate=item?.next_follow_up_at ? new Date(new Date(item.next_follow_up_at).getTime()-new Date(item.next_follow_up_at).getTimezoneOffset()*60000).toISOString().slice(0,16) : '';
     dialog.innerHTML=`<div class="modal-heading"><div><p class="eyebrow">${id?'FICHA DEL CONTACTO':'CRECE TU CARTERA'}</p><h3 id="crm-title">${id?esc(item.display_name || 'Contacto'):'Nuevo contacto'}</h3></div><button type="button" class="icon-button" id="crm-close" aria-label="Cerrar ficha">×</button></div>
       <p class="muted">${id?'Consulta y organiza la relación con este contacto.':'Empieza con su nombre y WhatsApp. Podrás completar la ficha después.'}</p>
+      ${item?.lead_stage ? `<section class="panel lead-insight"><h4>Lo que Luri averiguó · ${esc(pipeline[item.lead_stage])}</h4><p class="muted">${esc(item.lead_reason)}</p>${item.lead_needs.length ? `<dl>${item.lead_needs.map(n=>`<dt>${esc(n.label)}</dt><dd>${esc(n.value)}</dd>`).join('')}</dl>` : (sensitive ? '' : '<p class="muted">Tu rol no permite ver lo que dijo el contacto.</p>')}${item.lead_missing.length ? `<p><strong>Falta preguntar:</strong> ${esc(item.lead_missing.join(', '))}</p>` : ''}${item.classification !== 'lead' ? '<p class="muted">Tu clasificación manual manda sobre la etapa de Luri.</p>' : ''}</section>` : ''}
       <form id="crm-edit"><fieldset ${!editable?'disabled':''}><div class="form-grid">
         <label>Nombre<input name="display_name" value="${esc(item?.display_name)}" minlength="2" maxlength="200" required></label>
         <label>WhatsApp ${id?'':'con código de país'}<input name="whatsapp" type="tel" value="${esc(item?.external_identifier ? '+'+item.external_identifier : '')}" ${id?'disabled': 'required pattern="\\+[1-9][0-9]{7,14}"'} placeholder="${id&&!sensitive?'Restringido por tu rol':'+51955491097'}"></label>

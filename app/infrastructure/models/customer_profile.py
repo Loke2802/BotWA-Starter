@@ -35,7 +35,7 @@ class CustomerProfileModel(Base):
             name="fk_customer_profile_contact_tenant",
         ),
         CheckConstraint(
-            "classification IN ('lead','customer','inactive')",
+            "classification IN ('lead','proposal','customer','inactive')",
             name="customer_classification",
         ),
         CheckConstraint("version > 0", name="customer_version"),

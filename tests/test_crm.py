@@ -1,5 +1,7 @@
 import base64
 from collections.abc import Generator
+from datetime import UTC, datetime
+from uuid import UUID as UUID_
 from uuid import uuid4
 
 import pytest
@@ -253,3 +255,170 @@ def test_invalid_input_is_rejected(crm, change):  # type: ignore[no-untyped-def]
         ).status_code
         == 422
     )
+
+
+def test_lead_stage_rules() -> None:
+    from app.application.contacts.lead_stage import lead_stage
+    from app.domain.generative_ai.contracts import NeedDefinition
+
+    needs = [
+        NeedDefinition(key="servicio", question="¿Qué?", required=True, attribute="s"),
+        NeedDefinition(
+            key="fecha_limite", question="¿Cuándo?", required=True, attribute="f"
+        ),
+        NeedDefinition(key="presupuesto", question="¿Cuánto?", attribute="p"),
+    ]
+    one = {"servicio": {"value": "web"}}
+    both = {**one, "fecha_limite": {"value": "enero"}}
+    assert lead_stage(needs, {}, False).stage == "curious"
+    interested = lead_stage(needs, one, False)
+    assert interested.stage == "interested"
+    assert interested.missing == ["Fecha limite"]
+    assert lead_stage(needs, both, False).stage == "qualified"
+    assert lead_stage(needs, {}, True).stage == "with_adviser"
+    optional = [n.model_copy(update={"required": False}) for n in needs]
+    assert lead_stage(optional, one, False).stage == "interested"
+    assert lead_stage(optional, both, False).stage == "qualified"
+    assert lead_stage([], {"x": {"value": "y"}}, False).stage == "curious"
+
+
+def test_crm_shows_luri_stage_and_manual_wins(crm):  # type: ignore[no-untyped-def]
+    import json
+
+    from app.infrastructure.models.ai_generation import AIMemoryModel
+    from app.infrastructure.models.bot import BotModel
+    from app.infrastructure.models.conversation import ConversationModel
+    from app.infrastructure.models.human_handoff import HandoffSessionModel
+
+    client, session, actor, other, service = crm
+    org = actor.organization_id
+    bot = BotModel(
+        id=uuid4(),
+        organization_id=org,
+        name="Luri",
+        slug="luri",
+        settings={
+            "generative_ai": {
+                "needs": [
+                    {
+                        "key": "servicio",
+                        "question": "¿Qué?",
+                        "required": True,
+                        "attribute": "s",
+                    },
+                    {
+                        "key": "plazo",
+                        "question": "¿Cuándo?",
+                        "required": True,
+                        "attribute": "p",
+                    },
+                ]
+            }
+        },
+    )
+    session.add(bot)
+    url = f"/organizations/{org}/crm/customers"
+    ids = [
+        client.post(url, json=payload(whatsapp=f"+5195500000{n}")).json()["id"]
+        for n in range(4)
+    ]
+    from uuid import UUID
+
+    memories = [
+        {},
+        {"servicio": {"value": "tienda online"}},
+        {"servicio": {"value": "web"}, "plazo": {"value": "marzo"}},
+        {},
+    ]
+    for n, (contact_id, memory) in enumerate(zip(ids, memories, strict=True)):
+        conversation = ConversationModel(
+            id=uuid4(),
+            company_id="kmp",
+            customer_id=f"c{n}",
+            organization_id=org,
+            bot_id=bot.id,
+            contact_id=UUID(contact_id),
+        )
+        session.add(conversation)
+        session.flush()
+        if memory:
+            session.add(
+                AIMemoryModel(
+                    conversation_id=conversation.id,
+                    organization_id=org,
+                    bot_id=bot.id,
+                    revision=1,
+                    ciphertext=service.cipher.encrypt(json.dumps(memory)),
+                )
+            )
+        if n == 3:
+            session.add(
+                HandoffSessionModel(
+                    conversation_id=conversation.id,
+                    organization_id=org,
+                    bot_id=bot.id,
+                    status="waiting_human",
+                    requested_at=datetime.now(UTC),
+                    last_activity_at=datetime.now(UTC),
+                )
+            )
+    session.commit()
+
+    summary = client.get(f"/organizations/{org}/crm/summary").json()
+    assert summary["stages"] == {
+        "curious": 1,
+        "interested": 1,
+        "qualified": 1,
+        "with_adviser": 1,
+    }
+    qualified = client.get(url, params={"stage": "qualified"}).json()
+    assert qualified["total"] == 1 and qualified["items"][0]["id"] == ids[2]
+    detail = client.get(f"{url}/{ids[1]}").json()
+    assert detail["lead_stage"] == "interested"
+    assert detail["lead_needs"] == [{"label": "Servicio", "value": "tienda online"}]
+    assert detail["lead_missing"] == ["Plazo"]
+
+    # Manual "proposal sent" overrides Luri's stage in filters and counts.
+    edit = {
+        "display_name": "Cliente ficticio",
+        "classification": "proposal",
+        "version": 1,
+    }
+    assert client.put(f"{url}/{ids[2]}", json=edit).status_code == 200
+    assert client.get(url, params={"stage": "qualified"}).json()["total"] == 0
+    assert (
+        client.get(url, params={"stage": "proposal"}).json()["items"][0]["id"] == ids[2]
+    )
+    assert client.get(f"/organizations/{org}/crm/summary").json()["proposals"] == 1
+
+    # Another tenant never sees these stages.
+    client.app.dependency_overrides[require_authenticated_user] = lambda: other
+    assert client.get(f"/organizations/{org}/crm/summary").status_code == 403
+
+
+def test_viewer_sees_stage_but_not_what_customer_said(crm):  # type: ignore[no-untyped-def]
+    from app.application.contacts.lead_stage import LeadInsight
+
+    client, _, actor, _, service = crm
+    created = client.post(
+        f"/organizations/{actor.organization_id}/crm/customers", json=payload()
+    ).json()
+    viewer = actor.model_copy(update={"role": "viewer"})
+    import app.application.contacts.crm as crm_module
+
+    fake = {
+        created["id"]: LeadInsight(
+            "interested", "Dio Servicio.", [("Servicio", "web")], []
+        )
+    }
+    original = crm_module.load_insights
+    crm_module.load_insights = lambda *_: {UUID_(k): v for k, v in fake.items()}
+    try:
+        client.app.dependency_overrides[require_authenticated_user] = lambda: viewer
+        detail = client.get(
+            f"/organizations/{actor.organization_id}/crm/customers/{created['id']}"
+        ).json()
+    finally:
+        crm_module.load_insights = original
+    assert detail["lead_stage"] == "interested"
+    assert detail["lead_needs"] == []

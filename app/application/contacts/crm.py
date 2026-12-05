@@ -264,11 +264,37 @@ class CrmService:
             )
             or 0
         )
+        # Waiting: handed off, and the customer wrote last within 24 h. Old handoffs
+        # stay open forever when the team replies from the phone, so status alone lies.
+        last_direction = (
+            select(MessageModel.direction)
+            .where(MessageModel.conversation_id == ConversationModel.id)
+            .order_by(MessageModel.occurred_at.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        open_handoff = select(HandoffSessionModel.id).where(
+            HandoffSessionModel.conversation_id == ConversationModel.id,
+            HandoffSessionModel.status.in_(("waiting_human", "human_active")),
+        )
+        waiting = (
+            self.session.scalar(
+                select(func.count()).where(
+                    ConversationModel.organization_id == org,
+                    ConversationModel.last_message_at
+                    >= datetime.now(UTC) - timedelta(hours=24),
+                    open_handoff.exists(),
+                    last_direction == "inbound",
+                )
+            )
+            or 0
+        )
         return CrmActivity(
             days=[ActivityDay(day=d, conversations=n) for d, n in days.items()],
             conversations=sum(days.values()),
             previous=previous,
             luri_only=luri_only,
+            waiting=waiting,
         )
 
     def assignees(self, org: UUID, actor: User) -> list[CrmAssignee]:

@@ -1,8 +1,8 @@
-/* Inicio: turns the dashboard, CRM and credits endpoints into what the owner needs to see. */
+/* Inicio: turns the CRM, activity and credits endpoints into what the owner needs to see. */
 (function (root) {
   const ok = (result) => result && !result.error;
 
-  function summarize({dashboard, crm, activity, credits}) {
+  function summarize({crm, activity, credits}) {
     const kpis = [];
     if (ok(activity)) {
       const diff = activity.conversations - activity.previous;
@@ -21,7 +21,7 @@
     }
 
     const todo = [];
-    const waiting = ok(dashboard) ? dashboard.handoffs?.pending || 0 : 0;
+    const waiting = ok(activity) ? activity.waiting || 0 : 0;
     if (waiting) todo.push({key: "handoffs", count: waiting, label: waiting === 1 ? "cliente espera respuesta de tu equipo" : "clientes esperan respuesta de tu equipo", view: "conversations"});
     if (ok(crm) && crm.follow_ups_due) todo.push({key: "due", count: crm.follow_ups_due, label: crm.follow_ups_due === 1 ? "seguimiento vencido" : "seguimientos vencidos", view: "contacts", filters: {due: true}});
     if (ok(crm) && crm.suggestions) todo.push({key: "suggestions", count: crm.suggestions, label: crm.suggestions === 1 ? "sugerencia de Luri por confirmar" : "sugerencias de Luri por confirmar", view: "contacts"});

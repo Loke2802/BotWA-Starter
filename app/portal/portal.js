@@ -224,19 +224,26 @@ function table(headers, rows) {
 }
 
 function setupMarkup(steps) {
-  const done = steps.filter((step) => step.done).length;
-  if (done === steps.length) return "";
-  return '<article class="panel setup-panel"><h4>Pon en marcha a Luri</h4><p class="field-hint">' + done + " de " + steps.length + ' pasos listos.</p>' +
-    '<div class="credit-bar"><span style="width:' + Math.round(done / steps.length * 100) + '%"></span></div><ol class="setup-steps">' +
-    steps.map((step) => '<li class="' + (step.done ? "done" : "") + '"><span>' + (step.done ? "✓ " : "") + escapeHtml(step.label) + "</span>" +
-      (step.done ? "" : step.owner === "luri" ? '<small>En manos del equipo de Luri</small>' : '<button type="button" class="crm-link" data-setup-view="' + escapeHtml(step.view) + '">Hacerlo ahora →</button>') +
-      "</li>").join("") + "</ol></article>";
+  const progress = window.LuriSetup.progress(steps);
+  if (!progress.left) return "";
+  const next = progress.next;
+  const nextAction = next.owner === "luri" ? '<p class="setup-next-luri">El equipo de Luri se encarga de este paso. No tienes que hacer nada.</p>' :
+    '<button type="button" class="primary-button compact-button" data-setup-view="' + escapeHtml(next.view) + '">Hacerlo ahora</button>';
+  return '<article class="panel setup-panel">' +
+    '<div class="setup-head"><div class="setup-ring" style="--p:' + progress.percent + '" role="img" aria-label="Configurado al ' + progress.percent + '%"><span>' + progress.percent + '%</span></div>' +
+    '<div><h4>Luri está configurado al ' + progress.percent + "%</h4><p>Vas " + progress.done + " de " + progress.total + " pasos. " +
+    (progress.left === 1 ? "¡Te falta solo uno!" : "Te faltan " + progress.left + ".") + "</p></div></div>" +
+    '<div class="setup-next"><small>Siguiente paso</small><strong>' + escapeHtml(next.label) + "</strong>" + nextAction + "</div>" +
+    '<details><summary>Ver todos los pasos</summary><ol class="setup-steps">' +
+    steps.map((step) => '<li class="' + (step.done ? "done" : "") + '"><span class="setup-check" aria-hidden="true">' + (step.done ? "✓" : "") + '</span><span class="setup-label">' + escapeHtml(step.label) +
+      '<span class="sr-only">' + (step.done ? " (listo)" : " (pendiente)") + "</span></span>" +
+      (step.done ? "" : step.owner === "luri" ? "<small>Lo hace Luri</small>" : '<button type="button" class="crm-link" data-setup-view="' + escapeHtml(step.view) + '">Hacerlo →</button>') +
+      "</li>").join("") + "</ol></details></article>";
 }
 
 async function renderOverview(organizationId) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  const [dashboard, crm, activity, onboarding, botsResult, credits] = await Promise.all([
-    loadSafe(`/organizations/${organizationId}/dashboard?period=last_7_days`),
+  const [crm, activity, onboarding, botsResult, credits] = await Promise.all([
     loadSafe(`/organizations/${organizationId}/crm/summary`),
     loadSafe(`/organizations/${organizationId}/crm/activity?tz=${encodeURIComponent(tz)}`),
     loadSafe(`/organizations/${organizationId}/onboarding`),
@@ -244,7 +251,7 @@ async function renderOverview(organizationId) {
     loadSafe(`/organizations/${organizationId}/credits`),
   ]);
   const bot = (botsResult.bots || []).find((item) => item.organization_id === organizationId);
-  const home = window.LuriHome.summarize({dashboard, crm, activity, credits});
+  const home = window.LuriHome.summarize({crm, activity, credits});
   const kpis = home.kpis.map((kpi) => `<article class="metric-card home-kpi"><span>${escapeHtml(kpi.label)}</span><strong>${escapeHtml(String(kpi.value))}</strong>` +
     (kpi.percent === null || kpi.percent === undefined ? "" : `<div class="credit-bar${kpi.percent >= 80 ? " warn" : ""}"><span style="width:${kpi.percent}%"></span></div>`) +
     `<small class="${kpi.trend > 0 ? "up" : kpi.trend < 0 ? "down" : ""}">${escapeHtml(kpi.hint)}</small></article>`).join("");

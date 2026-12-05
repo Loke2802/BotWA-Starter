@@ -33,7 +33,6 @@ def test_home_numbers_and_todo() -> None:
     week = {"used": 40, "allowance": 50, "responses": 12}
     result = summarize(
         {
-            "dashboard": {"handoffs": {"pending": 2}},
             "crm": {
                 "stages": {"curious": 5, "interested": 3, "qualified": 1},
                 "proposals": 1,
@@ -45,6 +44,7 @@ def test_home_numbers_and_todo() -> None:
                 "conversations": 8,
                 "previous": 10,
                 "luri_only": 6,
+                "waiting": 2,
                 "days": [],
             },
             "credits": {"week": week},
@@ -63,7 +63,6 @@ def test_home_hides_what_the_role_cannot_read() -> None:
     error = {"error": "403"}
     result = summarize(
         {
-            "dashboard": error,
             "crm": error,
             "activity": {"conversations": 0, "previous": 0, "luri_only": 0, "days": []},
             "credits": error,

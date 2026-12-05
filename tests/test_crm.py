@@ -611,16 +611,19 @@ def test_activity_counts_days_in_business_timezone_and_luri_only(crm):  # type: 
                 customer_id=name,
                 organization_id=owner,
                 started_at=at,
+                last_message_at=at,
             )
             for name, (owner, at) in rows.items()
         ]
     )
     session.flush()
+    later = iter(range(100))
     for name, role in [
         ("luri", "assistant"),
         ("team", "assistant"),
         ("team", "human"),
         ("handed", "assistant"),
+        ("handed", "user"),
         ("foreign", "assistant"),
     ]:
         session.add(
@@ -629,9 +632,9 @@ def test_activity_counts_days_in_business_timezone_and_luri_only(crm):  # type: 
                 role=role,
                 content="",
                 organization_id=rows[name][0],
-                direction="outbound",
+                direction="inbound" if role == "user" else "outbound",
                 message_type="text",
-                occurred_at=now,
+                occurred_at=now + timedelta(seconds=next(later)),
             )
         )
     session.add(
@@ -650,5 +653,6 @@ def test_activity_counts_days_in_business_timezone_and_luri_only(crm):  # type: 
     assert len(result["days"]) == 7
     assert result["conversations"] == 4 and result["previous"] == 1
     assert result["luri_only"] == 1
+    assert result["waiting"] == 1  # "handed": the customer wrote last
     assert sum(d["conversations"] for d in result["days"]) == 4
     assert client.get(url, params={"tz": "Mars/Base"}).status_code == 422

@@ -107,3 +107,4 @@ class CrmActivity(BaseModel):
     conversations: int
     previous: int
     luri_only: int
+    waiting: int = 0

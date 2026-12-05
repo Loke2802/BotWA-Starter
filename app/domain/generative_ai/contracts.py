@@ -36,6 +36,10 @@ class AIConfig(StrictModel):
     qualify_for_proposal: bool = False
     website_sales_intake: bool = False
     website_sales_follow_up: bool = False
+    # Fixed first reply (no inference) and up to two fixed follow-ups if the
+    # customer stays silent; same timing rules as the website reminders.
+    opening_reply: str | None = Field(default=None, min_length=1, max_length=1000)
+    follow_up_replies: list[str] = Field(default_factory=list, max_length=2)
     handoff_adviser_name: str | None = Field(
         default=None, min_length=1, max_length=60, pattern=r"^[^\s\d\W][^\r\n]*$"
     )
@@ -46,6 +50,14 @@ class AIConfig(StrictModel):
             self.website_sales_intake and self.whatsapp_ads_only
         ):
             raise ValueError("website follow-up requires website intake and Ads only")
+        if self.follow_up_replies and not (
+            self.opening_reply and self.whatsapp_ads_only
+        ):
+            raise ValueError("follow-up replies require an opening reply and Ads only")
+        if self.follow_up_replies and self.website_sales_follow_up:
+            raise ValueError("choose website follow-up or custom follow-up replies")
+        if any(not 1 <= len(text.strip()) <= 1000 for text in self.follow_up_replies):
+            raise ValueError("follow-up reply must have 1 to 1000 characters")
         if len({item.key for item in self.needs}) != len(self.needs):
             raise ValueError("duplicate need key")
         if self.pilot_recipients is not None and len(set(self.pilot_recipients)) != len(

@@ -253,6 +253,8 @@ def test_origin_is_line_scoped_and_default_hash_compatible() -> None:
             "handoff_adviser_name",
             "website_sales_intake",
             "website_sales_follow_up",
+            "opening_reply",
+            "follow_up_replies",
         }
     )
     assert config_hash(config) == hashlib.sha256(old_json.encode()).hexdigest()

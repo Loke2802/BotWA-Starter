@@ -65,11 +65,13 @@ from app.domain.access.contracts import (
 from app.domain.bot.contracts import (
     BotAIMessagesUpdate,
     BotAIModelUpdate,
+    BotAIQuestionsUpdate,
     BotCreate,
     BotListResponse,
     BotResponse,
     BotUpdate,
 )
+from app.domain.bot.question_templates import QUESTION_TEMPLATES
 from app.domain.business_configuration.contracts import (
     BusinessConfigurationCreate,
     BusinessConfigurationResponse,
@@ -644,6 +646,31 @@ def update_bot_ai_messages(
 ) -> BotResponse:
     try:
         bot = service.update_ai_messages(bot_id, request, actor)
+    except ValueError as exc:
+        _raise_bot_error(exc)
+    return BotResponse(bot=bot)
+
+
+@router.get("/ai-question-templates", tags=["bots"])
+def list_ai_question_templates(
+    _actor: Annotated[User, Depends(require_permission("bots.read"))],
+) -> dict[str, object]:
+    return {"templates": QUESTION_TEMPLATES}
+
+
+@router.put(
+    "/bots/{bot_id}/ai-questions",
+    response_model=BotResponse,
+    tags=["bots"],
+)
+def update_bot_ai_questions(
+    bot_id: UUID,
+    request: BotAIQuestionsUpdate,
+    service: Annotated[BotService, Depends(get_bot_service)],
+    actor: Annotated[User, Depends(require_permission("bots.update"))],
+) -> BotResponse:
+    try:
+        bot = service.update_ai_questions(bot_id, request, actor)
     except ValueError as exc:
         _raise_bot_error(exc)
     return BotResponse(bot=bot)

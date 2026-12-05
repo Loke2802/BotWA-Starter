@@ -223,17 +223,31 @@ function table(headers, rows) {
   return `<div class="table-wrap"><table><thead><tr>${headers.map((item) => `<th>${escapeHtml(item)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
+function setupMarkup(steps) {
+  const done = steps.filter((step) => step.done).length;
+  if (done === steps.length) return "";
+  return '<article class="panel setup-panel"><h4>Pon en marcha a Luri</h4><p class="field-hint">' + done + " de " + steps.length + ' pasos listos.</p>' +
+    '<div class="credit-bar"><span style="width:' + Math.round(done / steps.length * 100) + '%"></span></div><ol class="setup-steps">' +
+    steps.map((step) => '<li class="' + (step.done ? "done" : "") + '"><span>' + (step.done ? "✓ " : "") + escapeHtml(step.label) + "</span>" +
+      (step.done ? "" : step.owner === "luri" ? '<small>En manos del equipo de Luri</small>' : '<button type="button" class="crm-link" data-setup-view="' + escapeHtml(step.view) + '">Hacerlo ahora →</button>') +
+      "</li>").join("") + "</ol></article>";
+}
+
 async function renderOverview(organizationId) {
-  const [dashboard, conversations, contacts] = await Promise.all([
+  const [dashboard, conversations, contacts, onboarding, botsResult, credits] = await Promise.all([
     loadSafe(`/organizations/${organizationId}/dashboard?period=last_7_days`),
     loadSafe(`/organizations/${organizationId}/conversations?page_size=5`),
     loadSafe(`/organizations/${organizationId}/contacts?page_size=5`),
+    loadSafe(`/organizations/${organizationId}/onboarding`),
+    loadSafe("/bots"),
+    loadSafe(`/organizations/${organizationId}/credits`),
   ]);
+  const bot = (botsResult.bots || []).find((item) => item.organization_id === organizationId);
   if (dashboard.error) showNotice("Algunas métricas no están disponibles para tu rol.");
   const metrics = dashboard.error ? {} : dashboard;
   const conversationItems = conversations.items || [];
   const contactItems = contacts.items || [];
-  return `${header("Inicio", "Resumen operativo de los últimos 7 días.")}
+  return `${header("Inicio", "Resumen operativo de los últimos 7 días.")}${onboarding.error ? "" : setupMarkup(window.LuriSetup.steps({onboarding, bot, credits}))}
     <div class="metric-grid">
       <article class="metric-card"><span>Conversaciones abiertas</span><strong>${metrics.conversations?.open ?? "—"}</strong></article>
       <article class="metric-card"><span>Clientes registrados</span><strong>${metrics.contacts?.total ?? "—"}</strong></article>
@@ -356,6 +370,9 @@ async function renderConfiguration(organizationId) {
   const canEditMessages = permissions.includes("bots.update");
   const messagesMarkup = '<section class="panel ai-panel" aria-label="Mensajes fijos y calificación"><h4>Mensajes fijos y calificación</h4>' +
     '<form id="ai-messages-form" data-expected="' + escapeHtml(JSON.stringify(messagesSnapshot)) + '"><fieldset' + (canEditMessages ? "" : " disabled") + '>' +
+    '<label>Textos sugeridos<select id="ai-messages-template"><option value="">Elige tu rubro para rellenar los textos…</option>' +
+    Object.entries(window.LuriSetup.TEMPLATES).map(([key, item]) => '<option value="' + escapeHtml(key) + '">' + escapeHtml(item.label) + "</option>").join("") +
+    '</select></label><p class="field-hint">Rellena los tres mensajes para que los ajustes a tu negocio. No se guarda nada hasta que pulses Guardar.</p>' +
     '<label>Bienvenida (primer mensaje, sin IA)<textarea name="opening_reply" maxlength="1000" rows="3" placeholder="Ej. ¿Qué servicio te gustaría reservar?">' + escapeHtml(messagesSnapshot.opening_reply || "") + '</textarea></label>' +
     '<p class="field-hint">Vacío = la IA responde desde el primer mensaje.' + (ai.whatsapp_ads_only ? '' : ' Los seguimientos solo funcionan con "solo anuncios" activo en este asistente.') + '</p>' +
     '<label>Seguimiento si no responde (a las 4 h)<textarea name="follow_up_1" maxlength="1000" rows="2">' + escapeHtml(followUps[0] || "") + '</textarea></label>' +
@@ -457,6 +474,16 @@ function mountConfiguration() {
     service_instructions: data.get("service_instructions").trim(),
   }), "Perfil guardado.");
   const messagesForm = root.querySelector("#ai-messages-form");
+  messagesForm?.querySelector("#ai-messages-template").addEventListener("change", (event) => {
+    const template = window.LuriSetup.TEMPLATES[event.target.value];
+    if (!template) return;
+    const fields = ["opening_reply", "follow_up_1", "follow_up_2"].map((name) => messagesForm.elements[name]);
+    if (fields.some((field) => field.value.trim()) && !window.confirm("Esto reemplaza los textos que ya escribiste. ¿Continuar?")) {
+      event.target.value = "";
+      return;
+    }
+    [template.opening, ...template.follow_ups].forEach((text, index) => { fields[index].value = text; });
+  });
   bind(messagesForm, (data) => write(botPath + "/ai-messages", "PATCH", {
     opening_reply: data.get("opening_reply").trim() || null,
     follow_up_replies: [data.get("follow_up_1"), data.get("follow_up_2")].map((t) => t.trim()).filter(Boolean),
@@ -534,10 +561,13 @@ function mountConfiguration() {
 
 // Lets other portal modules (CRM) jump to one conversation in the inbox.
 window.LuriPortal = {
-  openConversation(id) {
-    state.view = "conversations";
+  go(view, conversationId = null) {
+    state.view = view;
     document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === state.view));
-    void renderView(id);
+    void renderView(conversationId);
+  },
+  openConversation(id) {
+    this.go("conversations", id);
   },
 };
 
@@ -562,6 +592,7 @@ async function renderView(initialConversation = null) {
     if (ticket !== renderGeneration || !state.token || state.activeOrganization !== organizationId) return;
     content.innerHTML = markup;
     if (state.view === "configuration") mountConfiguration();
+    if (state.view === "overview") content.querySelectorAll("[data-setup-view]").forEach((button) => button.addEventListener("click", () => window.LuriPortal.go(button.dataset.setupView)));
     if (state.view === "contacts") window.LuriCRM.mount(content);
     if (state.view === "conversations") window.LuriConversations.mount(content, initialConversation);
   } catch (error) {

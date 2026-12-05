@@ -21,3 +21,5 @@ def test_portal_shell_and_assets_are_served() -> None:
     assert "/portal/assets/conversations.js" in page.text
     assert "/portal/assets/catalog.js" in page.text
     assert "LuriCatalog" in client.get("/portal/assets/catalog.js").text
+    assert "/portal/assets/setup.js" in page.text
+    assert "LuriSetup" in client.get("/portal/assets/setup.js").text

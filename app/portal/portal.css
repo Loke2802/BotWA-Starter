@@ -152,6 +152,8 @@ th { color: #6f7891; font-size: 11px; letter-spacing: .04em; text-transform: upp
 .lead-insight dl { display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; margin:8px 0; }
 .lead-insight dt { font-weight:600; }
 .lead-insight dd { margin:0; }
+.crm-suggestion { color:#a3195b; font-weight:600; }
+.crm-suggestion-panel { border-left:3px solid #a3195b; }
 .crm-pagination { display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:22px; font-size:13px; color:#64748b; }
 .crm-empty { padding:38px 16px; text-align:center; color:#64748b; }
 .crm-dialog { width:min(720px,calc(100% - 24px)); max-height:90dvh; border:1px solid #dbe3ee; border-radius:20px; padding:28px; color:#18223a; box-shadow:0 24px 80px #10192e33; }

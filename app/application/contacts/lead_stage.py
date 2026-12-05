@@ -1,7 +1,9 @@
 """Lead stage derived from what Luri already extracted; no extra AI calls."""
 
 import json
+import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -10,9 +12,10 @@ from app.infrastructure.models.ai_generation import AIMemoryModel
 from app.infrastructure.models.bot import BotModel
 from app.infrastructure.models.conversation import ConversationModel
 from app.infrastructure.models.human_handoff import HandoffSessionModel
+from app.infrastructure.models.message import MessageModel
 from app.security.secret_cipher import SecretCipher
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 ORDER = ("curious", "interested", "qualified")
@@ -26,6 +29,46 @@ class LeadInsight:
     missing: list[str] = field(default_factory=list)
     # A handoff is not interest: it also happens on quota, owner replies, etc.
     handed_off: bool = False
+    # Only a suggestion: the team confirms it with one click.
+    suggestion: str | None = None
+    suggestion_reason: str | None = None
+
+
+PROPOSAL_WORDS = re.compile(
+    r"\b(?:propuesta|cotizaci[oó]n|presupuesto)\b|s/\.?\s?\d|\b\d[\d.,]*\s?soles\b",
+    re.I,
+)
+# Ambiguous replies ("ok", "dale") are deliberately not closing signals.
+CLOSING_WORDS = re.compile(
+    r"\b(?:acepto|aceptamos|de acuerdo|trato hecho|cerramos|"
+    r"ya (?:te |les )?(?:pagu[eé]|deposit[eé]|transfer[ií]|yape[eé]|plinee?)|"
+    r"(?:a )?qu[eé] (?:n[uú]mero de )?cuenta|n[uú]mero de cuenta|"
+    r"c[oó]mo (?:te |les )?(?:pago|deposito)|el adelanto)\b",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class ChatEvent:
+    adviser: bool
+    message_type: str
+    text: str
+    at: datetime | None
+
+
+def suggest(events: list[ChatEvent]) -> tuple[str, str] | None:
+    """Proposal from what the adviser sent; customer only after a proposal."""
+    proposal: str | None = None
+    for event in events:
+        day = event.at.strftime("%d/%m") if event.at else "sin fecha"
+        if event.adviser and proposal is None:
+            if event.message_type == "document":
+                proposal = f"El asesor envió un documento el {day}."
+            elif PROPOSAL_WORDS.search(event.text):
+                proposal = f"El asesor habló de propuesta o precio el {day}."
+        elif not event.adviser and proposal and CLOSING_WORDS.search(event.text):
+            return "customer", f"El cliente respondió con una señal de cierre el {day}."
+    return ("proposal", proposal) if proposal else None
 
 
 def label(need: NeedDefinition) -> str:
@@ -95,17 +138,62 @@ def load_insights(
             ).needs
         except ValidationError:
             needs[bot_id] = []
+    events: dict[UUID, list[ChatEvent]] = {}
+    if handed_off:
+        # shortcut: reads the chats of handed-off conversations per request.
+        for row in session.execute(
+            select(
+                MessageModel.conversation_id,
+                MessageModel.role,
+                MessageModel.author_user_id,
+                MessageModel.direction,
+                MessageModel.message_type,
+                MessageModel.text_ciphertext,
+                MessageModel.occurred_at,
+            )
+            .where(
+                MessageModel.organization_id == org,
+                MessageModel.conversation_id.in_(handed_off),
+                or_(
+                    MessageModel.role == "human",
+                    MessageModel.author_user_id.is_not(None),
+                    MessageModel.direction == "inbound",
+                ),
+            )
+            .order_by(MessageModel.occurred_at, MessageModel.created_at)
+        ):
+            events.setdefault(row.conversation_id, []).append(
+                ChatEvent(
+                    adviser=row.direction != "inbound",
+                    message_type=row.message_type or "text",
+                    text=(
+                        cipher.decrypt(row.text_ciphertext)
+                        if row.text_ciphertext
+                        else ""
+                    ),
+                    at=row.occurred_at,
+                )
+            )
     result: dict[UUID, LeadInsight] = {}
     for conversation_id, contact_id, bot_id in conversations:
-        row = memories.get(conversation_id)
-        memory = json.loads(cipher.decrypt(row.ciphertext)) if row else {}
+        stored = memories.get(conversation_id)
+        memory = json.loads(cipher.decrypt(stored.ciphertext)) if stored else {}
         insight = lead_stage(
             needs.get(bot_id, []), memory, conversation_id in handed_off
         )
+        hint = suggest(events.get(conversation_id, []))
+        if hint:
+            insight.suggestion, insight.suggestion_reason = hint
         current = result.get(contact_id)
         if current is None or ORDER.index(insight.stage) > ORDER.index(current.stage):
-            insight.handed_off |= bool(current and current.handed_off)
+            insight, other = insight, current
             result[contact_id] = insight
         else:
-            current.handed_off |= insight.handed_off
+            insight, other = current, insight
+        if other:
+            insight.handed_off |= other.handed_off
+            # "customer" outranks "proposal" across a contact's conversations.
+            if other.suggestion and insight.suggestion != "customer":
+                insight.suggestion = other.suggestion
+                insight.suggestion_reason = other.suggestion_reason
     return result

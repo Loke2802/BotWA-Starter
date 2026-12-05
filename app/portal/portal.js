@@ -453,7 +453,7 @@ function mountConfiguration() {
       error.textContent = parsed.errors.join(" ");
       preview.innerHTML = parsed.rows.length ? '<table class="catalog-table"><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th>Palabras clave</th></tr></thead><tbody>' +
         parsed.rows.map((r) => "<tr><td>" + escapeHtml(r.name) + "</td><td>" + escapeHtml(r.price) + "</td><td>" + escapeHtml(r.duration) + "</td><td>" + escapeHtml(r.keywords) + "</td></tr>").join("") +
-        '</tbody></table>' + (permissions.includes("knowledge.publish") ? '<label class="crm-check"><input type="checkbox" id="catalog-publish" checked> Publicar al crear (la IA podrá usarlos de inmediato)</label>' : '<p class="field-hint">Se crearán como borradores para que alguien con permiso los publique.</p>') +
+        '</tbody></table>' + (state.permissions.includes("knowledge.publish") ? '<label class="crm-check"><input type="checkbox" id="catalog-publish" checked> Publicar al crear (la IA podrá usarlos de inmediato)</label>' : '<p class="field-hint">Se crearán como borradores para que alguien con permiso los publique.</p>') +
         '<button type="button" class="primary-button compact-button" data-catalog="create">Crear ' + parsed.rows.length + ' servicios</button>' : "";
       preview.querySelector('[data-catalog="create"]')?.addEventListener("click", (event) => {
         const publish = Boolean(preview.querySelector("#catalog-publish")?.checked);

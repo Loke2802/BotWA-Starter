@@ -122,6 +122,7 @@ class CrmService:
         classification: str | None,
         status: str,
         stage: str | None = None,
+        suggested: bool = False,
         due: bool,
         identifier: str | None,
         page: int,
@@ -148,11 +149,13 @@ class CrmService:
             )
         insights = load_insights(self.session, self.cipher, org)
         ordered = query.order_by(ContactModel.created_at.desc(), ContactModel.id)
-        if stage:
+        if stage or suggested:
+            # Stage and suggestion are computed on read, so filter them here.
             matches = [
                 (c, p)
                 for c, p in self.session.execute(ordered).all()
-                if self._stage(p, insights.get(c.id)) == stage
+                if (not stage or self._stage(p, insights.get(c.id)) == stage)
+                and (not suggested or self._suggestion(p, insights.get(c.id)))
             ]
             total = len(matches)
             rows = matches[(page - 1) * page_size : page * page_size]

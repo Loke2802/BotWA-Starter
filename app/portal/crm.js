@@ -8,10 +8,11 @@ window.LuriCRM = (() => {
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"})[c]);
   const date = value => value ? new Intl.DateTimeFormat("es-PE", {dateStyle:"medium", timeStyle:"short"}).format(new Date(value)) : "Sin programar";
   let context, generation = 0, dialog;
-  let filters = {stage:"", status:"active", due:false, page:1};
+  const DEFAULTS = {stage:"", status:"active", due:false, suggested:false, page:1};
+  let filters = {...DEFAULTS};
   function close() { generation++; if (dialog) {dialog.close(); dialog.remove(); dialog = null;} }
-  function reset() { close(); filters = {stage:"", status:"active", due:false, page:1}; }
-  function preset(partial) { filters = {stage:"", status:"active", due:false, page:1, ...partial}; }
+  function reset() { close(); filters = {...DEFAULTS}; }
+  function preset(partial) { filters = {...DEFAULTS, ...partial}; }
   function options(values, selected) { return Object.entries(values).map(([key, value]) => `<option value="${esc(key)}" ${key === selected ? "selected" : ""}>${esc(value)}</option>`).join(""); }
   async function render(org, api, refresh) {
     close();
@@ -19,6 +20,7 @@ window.LuriCRM = (() => {
     const base = `/organizations/${org}/crm`;
     const query = new URLSearchParams({status:filters.status, page:String(filters.page), page_size:"20", due:String(filters.due)});
     if (filters.stage) query.set("stage", filters.stage);
+    if (filters.suggested) query.set("suggested", "true");
     const [summary, result, assignees] = await Promise.all([api(`${base}/summary`), api(`${base}/customers?${query}`), api(`${base}/assignees`)]);
     if (ticket !== generation) return "";
     context = {org, base, api, refresh, summary, assignees, result};
@@ -27,11 +29,13 @@ window.LuriCRM = (() => {
       <div class="metric-grid crm-metrics">
         ${[["curious",summary.stages.curious,"Saludaron o preguntaron algo general"],["interested",summary.stages.interested,"Dijeron qué buscan; faltan datos"],["qualified",summary.stages.qualified,"Listos para propuesta"],["proposal",summary.proposals,"Marcados por tu equipo"],["customer",summary.customers,"Relaciones comerciales activas"]].map(([key,count,hint])=>`<article class="metric-card stage-card"><span>${esc(pipeline[key])}</span><strong>${count ?? 0}</strong><small>${esc(hint)}</small><button class="crm-link" data-crm="stage" data-stage="${key}">Ver →</button></article>`).join('')}
         <article class="metric-card follow-up"><span>Seguimientos pendientes</span><strong>${summary.follow_ups_due}</strong><button class="crm-link" data-crm="due">Ver pendientes →</button></article>
+        <article class="metric-card suggested"><span>Sugerencias de Luri</span><strong>${summary.suggestions ?? 0}</strong><small>Por confirmar con un clic</small><button class="crm-link" data-crm="suggested">Ver sugerencias →</button></article>
       </div>
       <article class="panel"><form id="crm-filters" class="crm-filters">
         <label>Etapa<select name="stage">${options({"":"Todas",...pipeline},filters.stage)}</select></label>
         <label>Mostrar<select name="status">${options({active:"Contactos activos",archived:"Archivados"},filters.status)}</select></label>
         <label class="crm-check"><input type="checkbox" name="due" ${filters.due?'checked':''}> Solo seguimientos pendientes</label>
+        <label class="crm-check"><input type="checkbox" name="suggested" ${filters.suggested?'checked':''}> Solo con sugerencia de Luri</label>
         <button class="secondary-button">Aplicar filtros</button>
       </form><div class="crm-list-heading"><p>${result.total} contactos · Página ${result.page}</p><label>Buscar nombre en esta página<input id="crm-name-filter" type="search" placeholder="Escribe un nombre" maxlength="200"></label></div>
       <div class="crm-cards">${result.items.length ? result.items.map(item=>`<button class="crm-contact" data-crm="open" data-id="${esc(item.id)}" data-name="${esc(item.display_name || 'Sin nombre')}"><span class="crm-avatar" aria-hidden="true">${esc((item.display_name || '?').slice(0,1).toUpperCase())}</span><span class="crm-contact-main"><strong>${esc(item.display_name || 'Sin nombre')}</strong><span>${esc(services[item.service_interest] || item.service_interest)} · ${esc(item.channel_type)}</span><span>Responsable: ${esc(names[item.assigned_user_id] || 'Sin asignar')}</span></span><span class="crm-contact-meta"><span class="status ${esc(stageOf(item))}">${esc(pipeline[stageOf(item)])}</span>${item.lead_handed_off ? '<small>Derivado a tu equipo</small>' : ''}${item.lead_suggestion ? `<small class="crm-suggestion">Sugerencia: ${esc(pipeline[item.lead_suggestion])}</small>` : ''}${item.classification === "lead" && item.lead_reason ? `<small>${esc(item.lead_reason)}</small>` : ''}<span>Seguimiento: ${esc(date(item.next_follow_up_at))}</span><span class="crm-link">Abrir ficha →</span></span></button>`).join('') : '<div class="crm-empty"><h4>No hay contactos con estos filtros</h4><p>Prueba otra clasificación o registra tu primer contacto.</p></div>'}</div>
@@ -41,7 +45,7 @@ window.LuriCRM = (() => {
   function mount(root) {
     root.querySelector('#crm-filters')?.addEventListener('submit', event=>{
       event.preventDefault(); const f = new FormData(event.currentTarget);
-      filters={stage:f.get('stage'),status:f.get('status'),due:f.has('due'),page:1};context.refresh();
+      filters={...DEFAULTS,stage:f.get('stage'),status:f.get('status'),due:f.has('due'),suggested:f.has('suggested')};context.refresh();
     });
     root.querySelector('#crm-name-filter')?.addEventListener('input', event=>{
       let matches=0; const term=event.target.value.toLocaleLowerCase('es').trim();
@@ -51,8 +55,9 @@ window.LuriCRM = (() => {
     root.querySelectorAll('[data-crm]').forEach(button=>button.addEventListener('click',async()=>{
       const action=button.dataset.crm;
       if(action==='previous'||action==='next'){filters.page+=action==='next'?1:-1;return context.refresh();}
-      if(action==='due'){filters={stage:'',status:'active',due:true,page:1};return context.refresh();}
-      if(action==='stage'){filters={stage:button.dataset.stage,status:'active',due:false,page:1};return context.refresh();}
+      if(action==='due'){filters={...DEFAULTS,due:true};return context.refresh();}
+      if(action==='suggested'){filters={...DEFAULTS,suggested:true};return context.refresh();}
+      if(action==='stage'){filters={...DEFAULTS,stage:button.dataset.stage};return context.refresh();}
       button.disabled=true;
       try { await open(button.dataset.id || null); }
       catch(error){ const notice=document.querySelector('#portal-notice');notice.textContent=error.message;notice.hidden=false; }

@@ -93,6 +93,7 @@ async function login(event) {
 function signOut() {
   window.LuriConversations.reset();
   window.LuriCRM.reset();
+  window.LuriOnboarding.reset();
   renderGeneration++;
   content.innerHTML = "";
   sessionStorage.removeItem(storageKey);
@@ -619,6 +620,10 @@ async function renderView(initialConversation = null) {
     contacts: () => renderContacts(organizationId),
     team: () => renderTeam(),
     configuration: () => renderConfiguration(organizationId),
+    onboarding: () => window.LuriOnboarding.render(organizationId, {
+      api, permissions: state.permissions, botId: state.configurationBot,
+      go: (view) => window.LuriPortal.go(view), refresh: () => renderView(),
+    }),
   };
   try {
     const markup = await renderers[state.view]();
@@ -626,6 +631,7 @@ async function renderView(initialConversation = null) {
     content.innerHTML = markup;
     if (state.view === "configuration") mountConfiguration();
     if (state.view === "overview") mountOverview(content);
+    if (state.view === "onboarding") window.LuriOnboarding.mount(content);
     if (state.view === "contacts") window.LuriCRM.mount(content);
     if (state.view === "conversations") window.LuriConversations.mount(content, initialConversation);
   } catch (error) {
@@ -647,6 +653,7 @@ document.querySelector("#new-organization-name").addEventListener("input", (even
 organizationForm.addEventListener("submit", createOrganization);
 picker.addEventListener("change", async (event) => {
   window.LuriCRM.reset();
+  window.LuriOnboarding.reset();
   state.activeOrganization = event.target.value;
   sessionStorage.setItem(organizationKey, state.activeOrganization);
   renderOrganizationPicker();

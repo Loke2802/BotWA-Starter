@@ -486,7 +486,7 @@ def test_owner_edits_qualification_questions_from_templates(runtime: Runtime) ->
             {"key": "turno", "question": "¿Mañana o tarde?"},
             {"question": "¿Tienes alguna alergia?", "required": True},
         ],
-        "adviser_name": " Angelo ",
+        "adviser_name": " Ana ",
         "expected": opened,
     }
     assert (
@@ -496,7 +496,7 @@ def test_owner_edits_qualification_questions_from_templates(runtime: Runtime) ->
     assert changed.status_code == 200, changed.text
     saved = changed.json()["bot"]["settings"]
     assert saved["other"] == 7 and saved["generative_ai"]["daily_jobs"] == 23
-    assert saved["generative_ai"]["handoff_adviser_name"] == "Angelo"
+    assert saved["generative_ai"]["handoff_adviser_name"] == "Ana"
     custom = "tienes_alguna_alergia"
     assert saved["generative_ai"]["needs"] == [
         # An existing question keeps how it matches the catalog.
@@ -529,14 +529,14 @@ def test_owner_edits_qualification_questions_from_templates(runtime: Runtime) ->
             {"key": "turno", "question": "¿Mañana o tarde?", "required": False},
             {"key": custom, "question": "¿Tienes alguna alergia?", "required": True},
         ],
-        "adviser_name": "Angelo",
+        "adviser_name": "Ana",
     }
     servicio = {"key": "servicio", "question": "¿Qué?"}
     for invalid in (
         {"questions": [{"key": "no_existe", "question": "¿Qué?"}]},
         {"questions": [servicio, servicio]},
         {"questions": [{"question": "¿Qué?"}] * 21},
-        {"adviser_name": "1 Angelo"},
+        {"adviser_name": "1 Ana"},
     ):
         response = client.put(
             path,

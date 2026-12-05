@@ -527,6 +527,8 @@ def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-
     item = client.get(url).json()["items"][0]
     assert item["classification"] == "lead"
     assert item["lead_suggestion"] == "proposal"
+    summary_url = f"/organizations/{org}/crm/summary"
+    assert client.get(summary_url).json()["suggestions"] == 1
 
     message("user", "inbound", "Perfecto, ¿a qué cuenta deposito?", "text", 2)
     session.commit()
@@ -541,6 +543,7 @@ def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-
     }
     assert client.put(f"{url}/{contact_id}", json=edit).status_code == 200
     assert client.get(f"{url}/{contact_id}").json()["lead_suggestion"] is None
+    assert client.get(summary_url).json()["suggestions"] == 0
 
 
 def test_detail_links_the_latest_conversation(crm):  # type: ignore[no-untyped-def]
@@ -575,3 +578,81 @@ def test_detail_links_the_latest_conversation(crm):  # type: ignore[no-untyped-d
     )
     session.commit()
     assert client.get(url + "/" + contact_id).json()["conversation_id"] == str(latest)
+
+
+def test_activity_counts_days_in_business_timezone_and_luri_only(crm):  # type: ignore[no-untyped-def]
+    from app.infrastructure.models.bot import BotModel
+    from app.infrastructure.models.conversation import ConversationModel
+    from app.infrastructure.models.human_handoff import HandoffSessionModel
+    from app.infrastructure.models.message import MessageModel
+
+    client, session, actor, other_actor, _ = crm
+    org = actor.organization_id
+    now = datetime.now(UTC)
+    bot = BotModel(
+        id=uuid4(), organization_id=org, name="Luri", slug="luri", settings={}
+    )
+    session.add(bot)
+    rows = {
+        "luri": (org, now - timedelta(hours=1)),
+        "team": (org, now - timedelta(hours=2)),
+        "handed": (org, now - timedelta(hours=3)),
+        "silent": (org, now - timedelta(hours=4)),
+        "previous": (org, now - timedelta(days=9)),
+        "old": (org, now - timedelta(days=20)),
+        "foreign": (other_actor.organization_id, now),
+    }
+    ids = {name: uuid4() for name in rows}
+    session.add_all(
+        [
+            ConversationModel(
+                id=ids[name],
+                company_id="kmp",
+                customer_id=name,
+                organization_id=owner,
+                started_at=at,
+                last_message_at=at,
+            )
+            for name, (owner, at) in rows.items()
+        ]
+    )
+    session.flush()
+    later = iter(range(100))
+    for name, role in [
+        ("luri", "assistant"),
+        ("team", "assistant"),
+        ("team", "human"),
+        ("handed", "assistant"),
+        ("handed", "user"),
+        ("foreign", "assistant"),
+    ]:
+        session.add(
+            MessageModel(
+                conversation_id=ids[name],
+                role=role,
+                content="",
+                organization_id=rows[name][0],
+                direction="inbound" if role == "user" else "outbound",
+                message_type="text",
+                occurred_at=now + timedelta(seconds=next(later)),
+            )
+        )
+    session.add(
+        HandoffSessionModel(
+            conversation_id=ids["handed"],
+            organization_id=org,
+            bot_id=bot.id,
+            status="waiting_human",
+            requested_at=now,
+            last_activity_at=now,
+        )
+    )
+    session.commit()
+    url = f"/organizations/{org}/crm/activity"
+    result = client.get(url, params={"tz": "America/Lima"}).json()
+    assert len(result["days"]) == 7
+    assert result["conversations"] == 4 and result["previous"] == 1
+    assert result["luri_only"] == 1
+    assert result["waiting"] == 1  # "handed": the customer wrote last
+    assert sum(d["conversations"] for d in result["days"]) == 4
+    assert client.get(url, params={"tz": "Mars/Base"}).status_code == 422

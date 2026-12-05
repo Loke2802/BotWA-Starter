@@ -224,40 +224,65 @@ function table(headers, rows) {
 }
 
 function setupMarkup(steps) {
-  const done = steps.filter((step) => step.done).length;
-  if (done === steps.length) return "";
-  return '<article class="panel setup-panel"><h4>Pon en marcha a Luri</h4><p class="field-hint">' + done + " de " + steps.length + ' pasos listos.</p>' +
-    '<div class="credit-bar"><span style="width:' + Math.round(done / steps.length * 100) + '%"></span></div><ol class="setup-steps">' +
-    steps.map((step) => '<li class="' + (step.done ? "done" : "") + '"><span>' + (step.done ? "✓ " : "") + escapeHtml(step.label) + "</span>" +
-      (step.done ? "" : step.owner === "luri" ? '<small>En manos del equipo de Luri</small>' : '<button type="button" class="crm-link" data-setup-view="' + escapeHtml(step.view) + '">Hacerlo ahora →</button>') +
-      "</li>").join("") + "</ol></article>";
+  const progress = window.LuriSetup.progress(steps);
+  if (!progress.left) return "";
+  const next = progress.next;
+  const nextAction = next.owner === "luri" ? '<p class="setup-next-luri">El equipo de Luri se encarga de este paso. No tienes que hacer nada.</p>' :
+    '<button type="button" class="primary-button compact-button" data-setup-view="' + escapeHtml(next.view) + '">Hacerlo ahora</button>';
+  return '<article class="panel setup-panel">' +
+    '<div class="setup-head"><div class="setup-ring" style="--p:' + progress.percent + '" role="img" aria-label="Configurado al ' + progress.percent + '%"><span>' + progress.percent + '%</span></div>' +
+    '<div><h4>Luri está configurado al ' + progress.percent + "%</h4><p>Vas " + progress.done + " de " + progress.total + " pasos. " +
+    (progress.left === 1 ? "¡Te falta solo uno!" : "Te faltan " + progress.left + ".") + "</p></div></div>" +
+    '<div class="setup-next"><small>Siguiente paso</small><strong>' + escapeHtml(next.label) + "</strong>" + nextAction + "</div>" +
+    '<details><summary>Ver todos los pasos</summary><ol class="setup-steps">' +
+    steps.map((step) => '<li class="' + (step.done ? "done" : "") + '"><span class="setup-check" aria-hidden="true">' + (step.done ? "✓" : "") + '</span><span class="setup-label">' + escapeHtml(step.label) +
+      '<span class="sr-only">' + (step.done ? " (listo)" : " (pendiente)") + "</span></span>" +
+      (step.done ? "" : step.owner === "luri" ? "<small>Lo hace Luri</small>" : '<button type="button" class="crm-link" data-setup-view="' + escapeHtml(step.view) + '">Hacerlo →</button>') +
+      "</li>").join("") + "</ol></details></article>";
 }
 
 async function renderOverview(organizationId) {
-  const [dashboard, conversations, contacts, onboarding, botsResult, credits] = await Promise.all([
-    loadSafe(`/organizations/${organizationId}/dashboard?period=last_7_days`),
-    loadSafe(`/organizations/${organizationId}/conversations?page_size=5`),
-    loadSafe(`/organizations/${organizationId}/contacts?page_size=5`),
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const [crm, activity, onboarding, botsResult, credits] = await Promise.all([
+    loadSafe(`/organizations/${organizationId}/crm/summary`),
+    loadSafe(`/organizations/${organizationId}/crm/activity?tz=${encodeURIComponent(tz)}`),
     loadSafe(`/organizations/${organizationId}/onboarding`),
     loadSafe("/bots"),
     loadSafe(`/organizations/${organizationId}/credits`),
   ]);
   const bot = (botsResult.bots || []).find((item) => item.organization_id === organizationId);
-  if (dashboard.error) showNotice("Algunas métricas no están disponibles para tu rol.");
-  const metrics = dashboard.error ? {} : dashboard;
-  const conversationItems = conversations.items || [];
-  const contactItems = contacts.items || [];
-  return `${header("Inicio", "Resumen operativo de los últimos 7 días.")}${onboarding.error ? "" : setupMarkup(window.LuriSetup.steps({onboarding, bot, credits}))}
-    <div class="metric-grid">
-      <article class="metric-card"><span>Conversaciones abiertas</span><strong>${metrics.conversations?.open ?? "—"}</strong></article>
-      <article class="metric-card"><span>Clientes registrados</span><strong>${metrics.contacts?.total ?? "—"}</strong></article>
-      <article class="metric-card"><span>Atenciones humanas</span><strong>${metrics.handoffs?.active ?? "—"}</strong></article>
-      <article class="metric-card"><span>Automatizaciones activas</span><strong>${metrics.automations?.running ?? "—"}</strong></article>
+  const home = window.LuriHome.summarize({crm, activity, credits});
+  const kpis = home.kpis.map((kpi) => `<article class="metric-card home-kpi"><span>${escapeHtml(kpi.label)}</span><strong>${escapeHtml(String(kpi.value))}</strong>` +
+    (kpi.percent === null || kpi.percent === undefined ? "" : `<div class="credit-bar${kpi.percent >= 80 ? " warn" : ""}"><span style="width:${kpi.percent}%"></span></div>`) +
+    `<small class="${kpi.trend > 0 ? "up" : kpi.trend < 0 ? "down" : ""}">${escapeHtml(kpi.hint)}</small></article>`).join("");
+  const todo = home.todo.length ? `<ul class="home-todo">${home.todo.map((item, index) => `<li><strong>${item.count}</strong><span>${escapeHtml(item.label)}</span><button type="button" class="crm-link" data-home-todo="${index}">Ver →</button></li>`).join("")}</ul>` :
+    '<p class="home-clear">Todo al día. Luri sigue atendiendo por ti.</p>';
+  const top = Math.max(1, ...home.funnel.map((row) => row.count));
+  const funnel = home.funnel.map((row) => `<button type="button" class="home-funnel-row" data-home-stage="${row.stage}"><span>${escapeHtml(row.label)}</span><span class="home-bar"><span style="width:${Math.round(row.count / top * 100)}%"></span></span><strong>${row.count}</strong></button>`).join("");
+  const peak = Math.max(1, ...home.days.map((d) => d.conversations));
+  const weekday = (day) => new Intl.DateTimeFormat("es-PE", { weekday: "short", timeZone: "UTC" }).format(new Date(day + "T12:00:00Z"));
+  const days = home.days.map((d) => `<div class="home-day" title="${d.conversations} conversaciones"><span class="home-day-count">${d.conversations}</span><span class="home-day-bar" style="height:${Math.max(4, Math.round(d.conversations / peak * 100))}%"></span><small>${escapeHtml(weekday(d.day))}</small></div>`).join("");
+  state.homeTodo = home.todo;
+  return `${header("Hola, esto hizo Luri por ti", "Resumen de los últimos 7 días.")}${onboarding.error ? "" : setupMarkup(window.LuriSetup.steps({onboarding, bot, credits}))}
+    ${kpis ? `<div class="metric-grid">${kpis}</div>` : ""}
+    <div class="home-grid">
+      <article class="panel"><h4>Para hoy</h4>${todo}</article>
+      ${funnel ? `<article class="panel"><h4>Embudo de clientes</h4><div class="home-funnel">${funnel}</div></article>` : ""}
     </div>
-    <div class="two-columns">
-      <article class="panel"><h4>Conversaciones recientes</h4>${table(["Cliente", "Estado", "Último mensaje"], conversationItems.map((item) => `<tr><td>${escapeHtml(item.masked_customer_identifier)}</td><td><span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td><td>${escapeHtml(item.last_message_preview || (item.message_count > 0 ? "Vista previa no disponible" : "Sin mensajes"))}</td></tr>`))}</article>
-      <article class="panel"><h4>Clientes recientes</h4>${table(["Cliente", "Canal", "Estado"], contactItems.map((item) => `<tr><td>${escapeHtml(item.display_name || "Sin nombre")}</td><td>${escapeHtml(item.channel_type)}</td><td><span class="status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td></tr>`))}</article>
-    </div>`;
+    ${days ? `<article class="panel"><h4>Conversaciones por día</h4><div class="home-days">${days}</div></article>` : ""}`;
+}
+
+function mountOverview(content) {
+  content.querySelectorAll("[data-setup-view]").forEach((button) => button.addEventListener("click", () => window.LuriPortal.go(button.dataset.setupView)));
+  content.querySelectorAll("[data-home-todo]").forEach((button) => button.addEventListener("click", () => {
+    const item = state.homeTodo[Number(button.dataset.homeTodo)];
+    if (item.filters) window.LuriCRM.preset(item.filters);
+    window.LuriPortal.go(item.view);
+  }));
+  content.querySelectorAll("[data-home-stage]").forEach((button) => button.addEventListener("click", () => {
+    window.LuriCRM.preset({stage: button.dataset.homeStage});
+    window.LuriPortal.go("contacts");
+  }));
 }
 
 async function renderConversations(organizationId) {
@@ -592,7 +617,7 @@ async function renderView(initialConversation = null) {
     if (ticket !== renderGeneration || !state.token || state.activeOrganization !== organizationId) return;
     content.innerHTML = markup;
     if (state.view === "configuration") mountConfiguration();
-    if (state.view === "overview") content.querySelectorAll("[data-setup-view]").forEach((button) => button.addEventListener("click", () => window.LuriPortal.go(button.dataset.setupView)));
+    if (state.view === "overview") mountOverview(content);
     if (state.view === "contacts") window.LuriCRM.mount(content);
     if (state.view === "conversations") window.LuriConversations.mount(content, initialConversation);
   } catch (error) {

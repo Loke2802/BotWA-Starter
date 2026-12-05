@@ -46,7 +46,15 @@
     return list;
   }
 
-  const api = {TEMPLATES, steps};
+  function progress(list) {
+    const done = list.filter((step) => step.done).length;
+    // The business' own pending steps come first: those are the ones they can act on.
+    const pending = list.filter((step) => !step.done);
+    const next = pending.find((step) => step.owner === "you") || pending[0] || null;
+    return {done, total: list.length, left: list.length - done, percent: list.length ? Math.round(done / list.length * 100) : 100, next};
+  }
+
+  const api = {TEMPLATES, steps, progress};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LuriSetup = api;
 })(typeof window !== "undefined" ? window : globalThis);

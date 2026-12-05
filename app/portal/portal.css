@@ -209,7 +209,50 @@ button:focus-visible,textarea:focus-visible { outline:3px solid #14b8a6; outline
 .credit-bar.warn span { background:#d97706; }
 .credit-history { margin:6px 0; padding-left:18px; font-size:13px; }
 .setup-panel { margin-bottom:16px; }
-.setup-steps { margin:10px 0 0; padding-left:20px; }
-.setup-steps li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #eef0f5; font-size:14px; }
+.setup-steps { list-style:none; margin:10px 0 0; padding-left:0; }
+.setup-steps li { align-items:center; display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #eef0f5; font-size:14px; }
 .setup-steps li.done { color:#6b7280; }
 .setup-steps small { color:#6b7280; }
+
+/* Inicio */
+.nav-item { align-items: center; display: flex; gap: 10px; }
+.nav-icon { fill: none; flex: none; height: 18px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; width: 18px; }
+.nav-item.active { box-shadow: inset 3px 0 0 #8f88e8; }
+.home-kpi small { color: #6f7891; display: block; font-size: 12px; margin-top: 6px; }
+.home-kpi small.up { color: #1f7a4d; }
+.home-kpi small.down { color: #b45309; }
+.home-kpi .credit-bar { margin-top: 8px; }
+.home-kpi .credit-bar span, .home-bar span, .home-day-bar { background: #534ab7; }
+.home-grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 20px; }
+.home-todo { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.home-todo li { align-items: center; background: #eeedfe; border-radius: 10px; display: flex; gap: 12px; padding: 12px 14px; }
+.home-todo strong { color: #3c3489; font-size: 20px; min-width: 28px; }
+.home-todo span { flex: 1; }
+.home-clear { color: #1f7a4d; margin: 0; }
+.home-funnel { display: grid; gap: 8px; }
+.home-funnel-row { align-items: center; background: none; border: 0; border-radius: 8px; color: inherit; cursor: pointer; display: grid; font: inherit; gap: 12px; grid-template-columns: 150px 1fr 36px; padding: 6px; text-align: left; }
+.home-funnel-row:hover { background: #f4f3fe; }
+.home-funnel-row strong { text-align: right; }
+.home-bar { background: #eeedfe; border-radius: 5px; display: block; height: 12px; overflow: hidden; }
+.home-bar span { border-radius: 5px; display: block; height: 100%; min-width: 2px; }
+.home-days { align-items: end; display: grid; gap: 10px; grid-template-columns: repeat(7, 1fr); height: 170px; }
+.home-day { align-items: center; display: flex; flex-direction: column; gap: 6px; height: 100%; justify-content: flex-end; }
+.home-day-bar { border-radius: 6px 6px 2px 2px; display: block; width: min(42px, 70%); }
+.home-day-count { font-size: 12px; font-weight: 700; }
+.home-day small { color: #6f7891; font-size: 12px; text-transform: capitalize; }
+@media (max-width: 900px) { .home-grid { grid-template-columns: 1fr; } }
+
+/* Medidor de avance de la configuración */
+.setup-head { align-items: center; display: flex; gap: 18px; margin-bottom: 16px; }
+.setup-head h4 { font-size: 19px; margin: 0 0 4px; }
+.setup-head p { color: #4b5470; margin: 0; }
+.setup-ring { align-items: center; background: conic-gradient(#534ab7 calc(var(--p) * 1%), #eeedfe 0); border-radius: 50%; display: flex; flex: none; height: 76px; justify-content: center; width: 76px; }
+.setup-ring span { align-items: center; background: #fff; border-radius: 50%; color: #3c3489; display: flex; font-size: 18px; font-weight: 800; height: 58px; justify-content: center; width: 58px; }
+.setup-next { align-items: center; background: #eeedfe; border-radius: 12px; display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px; padding: 14px 16px; }
+.setup-next small { color: #534ab7; font-weight: 700; text-transform: uppercase; width: 100%; }
+.setup-next strong { flex: 1; font-size: 16px; }
+.setup-next-luri { color: #4b5470; margin: 0; }
+.setup-check { align-items: center; border: 2px solid #c9c6f2; border-radius: 50%; color: #fff; display: inline-flex; flex: none; font-size: 12px; height: 20px; justify-content: center; margin-right: 8px; width: 20px; }
+.setup-steps li.done .setup-check { background: #1f7a4d; border-color: #1f7a4d; }
+.setup-label { flex: 1; }
+.sr-only { clip: rect(0 0 0 0); height: 1px; overflow: hidden; position: absolute; width: 1px; }

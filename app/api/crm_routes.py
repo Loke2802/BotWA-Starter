@@ -1,6 +1,7 @@
 from collections.abc import Generator
 from typing import Annotated, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -10,6 +11,7 @@ from app.application.contacts.crm import CrmConflict, CrmNotFound, CrmService
 from app.application.contacts.identity import ContactIdentityHasher
 from app.domain.contacts.contracts import ContactIdentityNormalizer
 from app.domain.contacts.crm_contracts import (
+    CrmActivity,
     CrmAssignee,
     CrmSummary,
     CustomerCreate,
@@ -58,6 +60,23 @@ def fail(exc: ValueError) -> HTTPException:
 def summary(organization_id: UUID, actor: Actor, service: Service) -> CrmSummary:
     try:
         return service.summary(organization_id, actor)
+    except ValueError as exc:
+        raise fail(exc) from exc
+
+
+@router.get("/activity", response_model=CrmActivity)
+def activity(
+    organization_id: UUID,
+    actor: Actor,
+    service: Service,
+    tz: Annotated[str, Query(max_length=64)] = "UTC",
+) -> CrmActivity:
+    try:
+        zone = ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(422, "Zona horaria no válida.") from exc
+    try:
+        return service.activity(organization_id, actor, zone)
     except ValueError as exc:
         raise fail(exc) from exc
 

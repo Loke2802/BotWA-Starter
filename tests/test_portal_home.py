@@ -11,11 +11,11 @@ NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="node not installed")
 
 
-def summarize(state: dict[str, Any]) -> dict[str, Any]:
+def summarize(state: dict[str, Any], function: str = "summarize") -> Any:
     program = (
         f"const h=require({json.dumps(str(SCRIPT))});"
         "const input=JSON.parse(require('fs').readFileSync(0,'utf8'));"
-        "console.log(JSON.stringify(h.summarize(input)));"
+        f"console.log(JSON.stringify(h.{function}(input)));"
     )
     done = subprocess.run(
         [NODE or "node", "-e", program],
@@ -25,8 +25,7 @@ def summarize(state: dict[str, Any]) -> dict[str, Any]:
         encoding="utf-8",
         check=True,
     )
-    result: dict[str, Any] = json.loads(done.stdout)
-    return result
+    return json.loads(done.stdout)
 
 
 def test_home_numbers_and_todo() -> None:
@@ -71,3 +70,27 @@ def test_home_hides_what_the_role_cannot_read() -> None:
     assert [k["key"] for k in result["kpis"]] == ["new", "luri"]
     assert result["kpis"][1]["value"] == "—"
     assert result["todo"] == [] and result["funnel"] == []
+
+
+def credits(status: str, week: int, month: int, **extra: object) -> dict[str, Any]:
+    return {
+        "status": status,
+        "week": {"used": week, "allowance": 100},
+        "month": {"used": month, "allowance": 400},
+        **extra,
+    }
+
+
+def test_credit_alert_speaks_plainly_for_each_status() -> None:
+    assert summarize(credits("ok", 10, 10), "creditAlert") is None
+    assert summarize({"error": "403"}, "creditAlert") is None
+    warning = summarize(credits("warning", 85, 100), "creditAlert")
+    assert warning["level"] == "info"
+    assert warning["title"] == "Ya usaste el 85% de tus créditos de esta semana"
+    over = summarize(credits("overdraft", 50, 410), "creditAlert")
+    assert over["title"] == "Se acabaron los créditos del mes"
+    paused = summarize(
+        credits("paused", 110, 200, resumes_at="2026-12-08T00:00:00Z"), "creditAlert"
+    )
+    assert paused["level"] == "danger"
+    assert "8 de diciembre" in paused["text"] and "mensajes fijos" in paused["text"]

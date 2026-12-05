@@ -1,4 +1,4 @@
-"""Count AI credits per organization from recorded token usage (nothing enforced)."""
+"""Count AI credits per organization; the AI service stops new replies when paused."""
 
 from calendar import monthrange
 from collections import defaultdict
@@ -16,6 +16,7 @@ from app.domain.credits.contracts import (
     CreditPeriod,
     CreditPlan,
     CreditPlanUpdate,
+    CreditStatus,
     CreditUsage,
 )
 from app.domain.user.contracts import User
@@ -30,6 +31,7 @@ from app.security.authorization import (
 )
 
 WEEK = timedelta(days=7)
+WARNING_SHARE = 0.8
 
 
 class CreditNotFound(ValueError):
@@ -63,6 +65,30 @@ def _by_prefix[T](table: dict[str, T], model: str) -> T | None:
         if model.startswith(key):
             return table[key]
     return None
+
+
+def margin_limit(allowance: int | None, overdraft_percent: int) -> int | None:
+    return (
+        None if allowance is None else allowance + allowance * overdraft_percent // 100
+    )
+
+
+def status_of(
+    week: CreditPeriod, month: CreditPeriod
+) -> tuple[CreditStatus, datetime | None]:
+    if week.allowance is None or month.allowance is None:
+        return "no_plan", None
+    both = (week, month)
+    spent = [p for p in both if p.limit is not None and p.used >= p.limit]
+    if spent:
+        return "paused", max(p.ends_at for p in spent)
+    if any(p.used >= p.allowance for p in both if p.allowance is not None):
+        return "overdraft", None
+    if any(
+        p.used >= p.allowance * WARNING_SHARE for p in both if p.allowance is not None
+    ):
+        return "warning", None
+    return "ok", None
 
 
 @dataclass(frozen=True)
@@ -106,7 +132,28 @@ class CreditService:
         self, organization_id: UUID, actor: User, now: datetime | None = None
     ) -> CreditUsage:
         require_scoped_permission(actor, "billing.read", organization_id)
-        now = now or datetime.now(UTC)
+        usage, month_rows = self._snapshot(organization_id, now or datetime.now(UTC))
+        if is_platform_admin(actor):
+            usage.cost_usd_month = self._cost(month_rows)
+        return usage
+
+    def snapshot(
+        self, organization_id: UUID, now: datetime | None = None
+    ) -> CreditUsage:
+        """Internal read (no permission check) used to enforce the package."""
+        return self._snapshot(organization_id, now or datetime.now(UTC))[0]
+
+    def paused(self, organization_id: UUID) -> bool:
+        """True when the package and its margin are used up (cheap without a plan)."""
+        if self.session.get(CreditPlanModel, organization_id) is None:
+            return False
+        # shortcut: in-flight replies are not counted yet; the credit margin absorbs
+        # them. Count reserved attempts too if many replies run at the same time.
+        return self.snapshot(organization_id).status == "paused"
+
+    def _snapshot(
+        self, organization_id: UUID, now: datetime
+    ) -> tuple[CreditUsage, list[_Attempt]]:
         plan = self.session.get(CreditPlanModel, organization_id)
         anchor = (
             plan.starts_at.replace(tzinfo=plan.starts_at.tzinfo or UTC)
@@ -167,7 +214,27 @@ class CreditService:
             if week_allowance is not None and month_left is not None
             else None
         )
-        return CreditUsage(
+        overdraft = plan.overdraft_percent if plan else 0
+        week = CreditPeriod(
+            starts_at=week_start,
+            ends_at=week_end,
+            used=week_used,
+            responses=week_responses,
+            allowance=week_allowance,
+            remaining=week_left,
+            limit=margin_limit(week_allowance, overdraft),
+        )
+        month = CreditPeriod(
+            starts_at=month_start,
+            ends_at=month_end,
+            used=month_used,
+            responses=month_responses,
+            allowance=month_allowance,
+            remaining=month_left,
+            limit=margin_limit(month_allowance, overdraft),
+        )
+        status, resumes_at = status_of(week, month)
+        usage = CreditUsage(
             plan=(
                 CreditPlan(
                     package_name=plan.package_name,
@@ -180,24 +247,12 @@ class CreditService:
                 else None
             ),
             extra_credits=extra,
-            week=CreditPeriod(
-                starts_at=week_start,
-                ends_at=week_end,
-                used=week_used,
-                responses=week_responses,
-                allowance=week_allowance,
-                remaining=week_left,
-            ),
-            month=CreditPeriod(
-                starts_at=month_start,
-                ends_at=month_end,
-                used=month_used,
-                responses=month_responses,
-                allowance=month_allowance,
-                remaining=month_left,
-            ),
-            cost_usd_month=self._cost(month_rows) if is_platform_admin(actor) else None,
+            week=week,
+            month=month,
+            status=status,
+            resumes_at=resumes_at,
         )
+        return usage, month_rows
 
     def ledger(self, organization_id: UUID, actor: User) -> list[CreditLedgerEntry]:
         require_scoped_permission(actor, "billing.read", organization_id)

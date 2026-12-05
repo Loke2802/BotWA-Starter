@@ -37,7 +37,24 @@
     return {kpis, todo, funnel, days};
   }
 
-  const api = {summarize};
+  // Plain words for owners: what happens with the credits and what to do.
+  function creditAlert(credits) {
+    if (!ok(credits) || !credits.status || credits.status === "ok" || credits.status === "no_plan") return null;
+    const day = (value) => new Intl.DateTimeFormat("es-PE", {day: "numeric", month: "long", timeZone: "UTC"}).format(new Date(value));
+    const share = (p) => (p.allowance ? p.used / p.allowance : 0);
+    const monthly = share(credits.month) >= share(credits.week);
+    const period = monthly ? "del mes" : "de esta semana";
+    const percent = Math.round(share(monthly ? credits.month : credits.week) * 100);
+    if (credits.status === "paused") return {level: "danger", title: "Luri está en pausa: se acabaron tus créditos",
+      text: "Tus clientes siguen recibiendo los mensajes fijos y pasan a tu equipo para que los atiendas." +
+        (credits.resumes_at ? " Luri vuelve a responder el " + day(credits.resumes_at) + "," : "") + " o antes si recargas créditos."};
+    if (credits.status === "overdraft") return {level: "warn", title: "Se acabaron los créditos " + period,
+      text: "Luri sigue respondiendo con tu margen de crédito. Cuando se agote, pasará los clientes a tu equipo. Recarga para no interrumpir la atención."};
+    return {level: "info", title: "Ya usaste el " + percent + "% de tus créditos " + period,
+      text: "Todo sigue funcionando. Si esperas más clientes, conviene recargar a tiempo."};
+  }
+
+  const api = {summarize, creditAlert};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.LuriHome = api;
 })(typeof window !== "undefined" ? window : globalThis);

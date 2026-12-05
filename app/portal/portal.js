@@ -272,10 +272,11 @@ const sourceStatusLabels = { draft: "Borrador", published: "Publicada", archived
 
 function creditsMarkup(credits, ledger) {
   if (credits.error) return "";
-  const day = (value) => new Intl.DateTimeFormat("es-PE", { dateStyle: "medium" }).format(new Date(value));
+  // Periods are computed in UTC; label them in UTC so "1 dic." does not show as "30 nov.".
+  const day = (value) => new Intl.DateTimeFormat("es-PE", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(value));
   const meter = (label, period) => {
     const percent = period.allowance ? Math.min(100, Math.round(period.used / period.allowance * 100)) : 0;
-    return '<div class="credit-meter"><p><strong>' + label + "</strong> · " + escapeHtml(day(period.starts_at)) + " al " + escapeHtml(day(period.ends_at)) + "</p>" +
+    return '<div class="credit-meter"><p><strong>' + label + "</strong> · " + escapeHtml(day(period.starts_at)) + " al " + escapeHtml(day(new Date(period.ends_at).getTime() - 1)) + "</p>" +
       (period.allowance === null ? "" : '<div class="credit-bar' + (percent >= 80 ? " warn" : "") + '"><span style="width:' + percent + '%"></span></div>') +
       "<p>" + period.used + (period.allowance === null ? "" : " de " + period.allowance) + " créditos usados · " + period.responses + " respuestas de IA" +
       (period.remaining === null ? "" : " · quedan " + Math.max(0, period.remaining)) + "</p></div>";

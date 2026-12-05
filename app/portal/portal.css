@@ -208,3 +208,8 @@ button:focus-visible,textarea:focus-visible { outline:3px solid #14b8a6; outline
 .credit-bar span { display:block; height:100%; background:#4f46e5; }
 .credit-bar.warn span { background:#d97706; }
 .credit-history { margin:6px 0; padding-left:18px; font-size:13px; }
+.setup-panel { margin-bottom:16px; }
+.setup-steps { margin:10px 0 0; padding-left:20px; }
+.setup-steps li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #eef0f5; font-size:14px; }
+.setup-steps li.done { color:#6b7280; }
+.setup-steps small { color:#6b7280; }

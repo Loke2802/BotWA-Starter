@@ -471,6 +471,30 @@ def test_stage_suggestions_rules() -> None:
         assert kind([adviser(kind="document"), customer(closing)]) == "customer"
 
 
+def test_standard_adviser_messages_are_not_proposals() -> None:
+    from app.application.contacts.lead_stage import ChatEvent, mark_standard, suggest
+
+    at = datetime(2026, 11, 17, 15, tzinfo=UTC)
+    prices = "Nuestros planes desde S/ 500 al mes."
+    chats = [uuid4() for _ in range(3)]
+    events = {c: [ChatEvent(True, "text", prices, at)] for c in chats}
+    # Spacing and case do not make a copy-paste a different message.
+    events[chats[2]] = [
+        ChatEvent(True, "text", "  nuestros PLANES desde s/ 500 al mes. ", at)
+    ]
+    personal = uuid4()
+    events[personal] = [ChatEvent(True, "text", "Para ti serían S/ 800, ¿te va?", at)]
+    marked = mark_standard(events)
+    assert all(suggest(marked[c]) is None for c in chats)
+    assert suggest(marked[personal]) == (
+        "proposal",
+        "El asesor habló de propuesta o precio el 17/11.",
+    )
+    # Sent to only two chats: still treated as a possible proposal.
+    two = {c: [ChatEvent(True, "text", prices, at)] for c in chats[:2]}
+    assert all(suggest(m) for m in mark_standard(two).values())
+
+
 def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-untyped-def]
     from app.infrastructure.models.bot import BotModel
     from app.infrastructure.models.conversation import ConversationModel
@@ -529,6 +553,9 @@ def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-
     assert item["lead_suggestion"] == "proposal"
     summary_url = f"/organizations/{org}/crm/summary"
     assert client.get(summary_url).json()["suggestions"] == 1
+    suggested = client.get(url, params={"suggested": "true"}).json()
+    assert [i["id"] for i in suggested["items"]] == [contact_id]
+    assert suggested["total"] == 1
 
     message("user", "inbound", "Perfecto, ¿a qué cuenta deposito?", "text", 2)
     session.commit()
@@ -544,6 +571,7 @@ def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-
     assert client.put(f"{url}/{contact_id}", json=edit).status_code == 200
     assert client.get(f"{url}/{contact_id}").json()["lead_suggestion"] is None
     assert client.get(summary_url).json()["suggestions"] == 0
+    assert client.get(url, params={"suggested": "true"}).json()["total"] == 0
 
 
 def test_detail_links_the_latest_conversation(crm):  # type: ignore[no-untyped-def]

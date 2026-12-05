@@ -109,6 +109,7 @@ def customers(
         ]
         | None
     ) = None,
+    suggested: bool = False,
     due: bool = False,
     identifier: str | None = Query(default=None, max_length=32),
     page: int = Query(default=1, ge=1),
@@ -121,6 +122,7 @@ def customers(
             classification=classification,
             status=status,
             stage=stage,
+            suggested=suggested,
             due=due,
             identifier=identifier,
             page=page,

@@ -55,6 +55,7 @@ def test_home_numbers_and_todo() -> None:
     assert kpis["qualified"]["value"] == 1
     assert kpis["credits"]["percent"] == 80
     assert [t["key"] for t in result["todo"]] == ["handoffs", "suggestions"]
+    assert result["todo"][1]["filters"] == {"suggested": True}
     assert [f["count"] for f in result["funnel"]] == [5, 3, 1, 1, 0]
 
 

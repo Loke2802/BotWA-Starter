@@ -123,6 +123,7 @@ th { color: #6f7891; font-size: 11px; letter-spacing: .04em; text-transform: upp
 /* CRM: readable cards, clear actions and native accessible dialog. */
 .crm-metrics small { display:block; color:#6f7891; font-size:12px; margin-top:9px; }
 .crm-metrics .follow-up { border-top:3px solid #14b8a6; }
+.crm-metrics .suggested { border-top:3px solid #534ab7; }
 .crm-link { color:#007f79; font-size:13px; font-weight:700; background:none; border:0; padding:0; text-align:left; }
 .crm-metrics .crm-link { margin-top:9px; }
 .crm-filters { display:flex; flex-wrap:wrap; gap:14px; align-items:end; margin:0; padding-bottom:20px; border-bottom:1px solid #e4e8f0; }

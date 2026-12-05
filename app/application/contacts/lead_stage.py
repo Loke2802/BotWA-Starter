@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -54,6 +54,38 @@ class ChatEvent:
     message_type: str
     text: str
     at: datetime | None
+    # Same adviser text in several chats: a price list or greeting, not a proposal.
+    standard: bool = False
+
+
+STANDARD_CHATS = 3
+
+
+def _normal(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def mark_standard(events: dict[UUID, list[ChatEvent]]) -> dict[UUID, list[ChatEvent]]:
+    """Flag adviser texts sent the same way to STANDARD_CHATS or more chats."""
+    chats: dict[str, set[UUID]] = {}
+    for conversation_id, items in events.items():
+        for event in items:
+            if event.adviser and event.text:
+                chats.setdefault(_normal(event.text), set()).add(conversation_id)
+    repeated = {text for text, ids in chats.items() if len(ids) >= STANDARD_CHATS}
+    if not repeated:
+        return events
+    return {
+        conversation_id: [
+            (
+                replace(event, standard=True)
+                if event.adviser and event.text and _normal(event.text) in repeated
+                else event
+            )
+            for event in items
+        ]
+        for conversation_id, items in events.items()
+    }
 
 
 def suggest(events: list[ChatEvent]) -> tuple[str, str] | None:
@@ -64,7 +96,7 @@ def suggest(events: list[ChatEvent]) -> tuple[str, str] | None:
         if event.adviser and proposal is None:
             if event.message_type == "document":
                 proposal = f"El asesor envió un documento el {day}."
-            elif PROPOSAL_WORDS.search(event.text):
+            elif not event.standard and PROPOSAL_WORDS.search(event.text):
                 proposal = f"El asesor habló de propuesta o precio el {day}."
         elif not event.adviser and proposal and CLOSING_WORDS.search(event.text):
             return "customer", f"El cliente respondió con una señal de cierre el {day}."
@@ -174,6 +206,7 @@ def load_insights(
                     at=row.occurred_at,
                 )
             )
+    events = mark_standard(events)
     result: dict[UUID, LeadInsight] = {}
     for conversation_id, contact_id, bot_id in conversations:
         stored = memories.get(conversation_id)

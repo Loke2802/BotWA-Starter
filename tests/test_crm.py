@@ -273,13 +273,37 @@ def test_lead_stage_rules() -> None:
     assert lead_stage(needs, {}, False).stage == "curious"
     interested = lead_stage(needs, one, False)
     assert interested.stage == "interested"
-    assert interested.missing == ["Fecha limite"]
+    assert interested.missing == ["Fecha limite", "Presupuesto"]
     assert lead_stage(needs, both, False).stage == "qualified"
-    assert lead_stage(needs, {}, True).stage == "with_adviser"
+    # A handoff alone is not interest (quota, owner replies…).
+    handed = lead_stage(needs, {}, True)
+    assert handed.stage == "curious" and handed.handed_off
     optional = [n.model_copy(update={"required": False}) for n in needs]
     assert lead_stage(optional, one, False).stage == "interested"
     assert lead_stage(optional, both, False).stage == "qualified"
     assert lead_stage([], {"x": {"value": "y"}}, False).stage == "curious"
+    # KMP shape: one required question among six is not enough on its own.
+    kmp = [
+        NeedDefinition(key=k, question="?", required=k == "objetivo", attribute="a")
+        for k in (
+            "objetivo",
+            "situacion",
+            "negocio",
+            "funciones",
+            "materiales",
+            "fecha",
+        )
+    ]
+    objetivo = {"objetivo": {"value": "vender"}}
+    assert lead_stage(kmp, objetivo, False).stage == "interested"
+    three = {**objetivo, "negocio": {"value": "ropa"}, "funciones": {"value": "pagos"}}
+    assert lead_stage(kmp, three, False).stage == "qualified"
+    no_goal = {
+        "negocio": {"value": "ropa"},
+        "funciones": {"value": "x"},
+        "fecha": {"value": "y"},
+    }
+    assert lead_stage(kmp, no_goal, False).stage == "interested"
 
 
 def test_crm_shows_luri_stage_and_manual_wins(crm):  # type: ignore[no-untyped-def]
@@ -365,12 +389,9 @@ def test_crm_shows_luri_stage_and_manual_wins(crm):  # type: ignore[no-untyped-d
     session.commit()
 
     summary = client.get(f"/organizations/{org}/crm/summary").json()
-    assert summary["stages"] == {
-        "curious": 1,
-        "interested": 1,
-        "qualified": 1,
-        "with_adviser": 1,
-    }
+    assert summary["stages"] == {"curious": 2, "interested": 1, "qualified": 1}
+    handed = client.get(f"{url}/{ids[3]}").json()
+    assert handed["lead_stage"] == "curious" and handed["lead_handed_off"]
     qualified = client.get(url, params={"stage": "qualified"}).json()
     assert qualified["total"] == 1 and qualified["items"][0]["id"] == ids[2]
     detail = client.get(f"{url}/{ids[1]}").json()

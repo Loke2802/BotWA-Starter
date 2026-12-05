@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-ORDER = ("curious", "interested", "qualified", "with_adviser")
+ORDER = ("curious", "interested", "qualified")
 
 
 @dataclass
@@ -24,6 +24,8 @@ class LeadInsight:
     reason: str
     needs: list[tuple[str, str]] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    # A handoff is not interest: it also happens on quota, owner replies, etc.
+    handed_off: bool = False
 
 
 def label(need: NeedDefinition) -> str:
@@ -35,21 +37,22 @@ def lead_stage(
 ) -> LeadInsight:
     known = [n for n in needs if n.key in memory]
     found = [(label(n), str(memory[n.key].get("value", ""))) for n in known]
-    required = [n for n in needs if n.required]
-    missing = [label(n) for n in (required or needs) if n.key not in memory]
-    if handed_off:
-        return LeadInsight("with_adviser", "Luri lo derivó al asesor.", found, missing)
+    # Required questions first, then the rest, so "falta" leads with what matters.
+    missing = [
+        label(n)
+        for n in sorted(needs, key=lambda n: not n.required)
+        if n.key not in memory
+    ]
+    required_done = all(n.key in memory for n in needs if n.required)
     names = ", ".join(name for name, _ in found)
-    if known and (
-        not missing if required else len(known) >= max(2, (len(needs) + 1) // 2)
-    ):
-        return LeadInsight("qualified", f"Dio {names}.", found, missing)
-    if known:
-        pending = ", ".join(missing) or "más detalle"
-        return LeadInsight(
-            "interested", f"Dio {names}; falta {pending}.", found, missing
-        )
-    return LeadInsight("curious", "Aún no dijo qué necesita.", found, missing)
+    if known and required_done and len(known) >= max(2, (len(needs) + 1) // 2):
+        stage, reason = "qualified", f"Dio {names}."
+    elif known:
+        stage = "interested"
+        reason = f"Dio {names}; falta {', '.join(missing[:3]) or 'más detalle'}."
+    else:
+        stage, reason = "curious", "Aún no dijo qué necesita."
+    return LeadInsight(stage, reason, found, missing, handed_off)
 
 
 def load_insights(
@@ -101,5 +104,8 @@ def load_insights(
         )
         current = result.get(contact_id)
         if current is None or ORDER.index(insight.stage) > ORDER.index(current.stage):
+            insight.handed_off |= bool(current and current.handed_off)
             result[contact_id] = insight
+        else:
+            current.handed_off |= insight.handed_off
     return result

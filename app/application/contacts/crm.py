@@ -80,6 +80,7 @@ class CrmService:
             updated_at=contact.updated_at,
             lead_stage=insight.stage if insight else None,
             lead_reason=insight.reason if insight else None,
+            lead_handed_off=insight.handed_off if insight else False,
         )
 
     @staticmethod

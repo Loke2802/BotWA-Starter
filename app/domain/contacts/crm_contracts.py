@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Classification = Literal["lead", "proposal", "customer", "inactive"]
-LeadStage = Literal["curious", "interested", "qualified", "with_adviser"]
+LeadStage = Literal["curious", "interested", "qualified"]
 ServiceInterest = Literal["undecided", "luri", "site", "marketing", "other"]
 
 
@@ -48,6 +48,7 @@ class CustomerItem(BaseModel):
     updated_at: datetime
     lead_stage: LeadStage | None = None
     lead_reason: str | None = None
+    lead_handed_off: bool = False
 
 
 class LeadNeed(BaseModel):

@@ -5,6 +5,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 LedgerKind = Literal["grant", "adjustment"]
+# no_plan: only counted. warning: 80 % of a period used. overdraft: spending the
+# credit margin. paused: package and margin used up; new AI replies hand off.
+CreditStatus = Literal["no_plan", "ok", "warning", "overdraft", "paused"]
 
 
 class CreditPlanUpdate(BaseModel):
@@ -53,6 +56,8 @@ class CreditPeriod(BaseModel):
     # None when the organization has no package yet (usage is only counted).
     allowance: int | None
     remaining: int | None
+    # allowance + credit margin: AI replies stop once used reaches it.
+    limit: int | None = None
 
 
 class CreditUsage(BaseModel):
@@ -60,6 +65,9 @@ class CreditUsage(BaseModel):
     extra_credits: int
     week: CreditPeriod
     month: CreditPeriod
+    status: CreditStatus = "no_plan"
+    # When the pause ends on its own (end of the period that ran out).
+    resumes_at: datetime | None = None
     # Platform admin only; None when hidden or model prices are not configured.
     cost_usd_month: float | None = None
 

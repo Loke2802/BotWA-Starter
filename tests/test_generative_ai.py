@@ -1719,3 +1719,47 @@ async def test_daily_limit_hands_off_instead_of_generic_fallback(
         reply = cipher().decrypt(attempt.message_ciphertext)
     assert "Te dejo con Alex" in reply
     assert FALLBACK not in reply
+
+
+async def test_credits_finish_the_reply_under_way_then_hand_off(
+    runtime: Runtime,
+) -> None:
+    from app.infrastructure.models.credits import CreditPlanModel
+
+    with runtime.sessions() as session:
+        bot = session.get(BotModel, runtime.channel.bot_id)
+        assert bot
+        session.add(
+            CreditPlanModel(
+                organization_id=bot.organization_id,
+                package_name="Prueba",
+                monthly_credits=1,
+                weekly_credits=1,
+                overdraft_percent=0,
+                starts_at=datetime.now(UTC) - timedelta(days=1),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+    await runtime.inbound()
+    await runtime.service.run_once()
+    calls = len(runtime.provider.calls)
+    assert calls == 2  # the credit ran out during this reply, which still finished
+    await dispatch_one(runtime.service)  # creates the outbound attempt
+    with runtime.sessions() as session:
+        first = session.scalars(select(AIJobModel)).one()
+        first.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        session.commit()
+    await dispatch_one(runtime.service)  # confirms it was sent
+    with runtime.sessions() as session:
+        assert session.scalars(select(AIJobModel)).one().status == "sent"
+    await runtime.inbound("test-ai-2")
+    await runtime.service.run_once()
+    assert len(runtime.provider.calls) == calls  # no AI call once paused
+    with runtime.sessions() as session:
+        job = session.scalars(
+            select(AIJobModel).order_by(AIJobModel.created_at.desc())
+        ).first()
+        assert job and job.status == "ready" and job.error_code == "CREDIT_LIMIT"
+        result = json.loads(cipher().decrypt(job.result_ciphertext or ""))
+        assert result == {"reply": "", "handoff": True}

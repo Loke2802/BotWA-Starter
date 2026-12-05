@@ -13,6 +13,7 @@ from sqlalchemy import case, func, literal, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.application.audit.writer import append_non_user_audit
+from app.application.credits.service import CreditService
 from app.application.generative_ai import response_pipeline
 from app.application.generative_ai.answer_coverage import (
     complete_descriptions,
@@ -434,6 +435,15 @@ class AIService:
             or tenant_count + slots > config.daily_jobs * 2
         ):
             raise ProviderError("DAILY_LIMIT")
+        # Credits gate only a new reply: one already under way finishes (the credit
+        # margin absorbs it) instead of leaving the customer half-answered.
+        started = session.scalar(
+            select(AIAttemptModel.id).where(AIAttemptModel.job_id == job.id).limit(1)
+        )
+        if started is None and CreditService(session, self.settings).paused(
+            job.organization_id
+        ):
+            raise ProviderError("CREDIT_LIMIT")
 
     async def _call(
         self,
@@ -931,9 +941,9 @@ class AIService:
                     seconds=5 * job.attempts
                 )
             else:
-                if error.code == "DAILY_LIMIT":
-                    # Out of AI budget: hand the customer to a human (the
-                    # dispatcher confirms the handoff to them) instead of the
+                if error.code in {"DAILY_LIMIT", "CREDIT_LIMIT"}:
+                    # Out of AI budget or credits: hand the customer to a human
+                    # (the dispatcher confirms the handoff to them) instead of the
                     # generic FALLBACK, which drops requests such as "asesor".
                     self._handoff(job, error.code)
                 else:

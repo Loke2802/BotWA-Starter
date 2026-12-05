@@ -9,6 +9,7 @@ from app.application.credits.service import CreditService, add_months, periods
 from app.domain.user.contracts import User
 from app.infrastructure.database import Base
 from app.infrastructure.models.ai_generation import AIAttemptModel, AIJobModel
+from app.infrastructure.models.credits import CreditLedgerModel, CreditPlanModel
 from app.infrastructure.models.organization import OrganizationModel
 from app.infrastructure.settings import Settings
 from app.main import create_app
@@ -171,7 +172,9 @@ def test_plan_and_grants_are_platform_only_and_raise_allowance(env: Env) -> None
             "responses": 1,
             "allowance": 2100,
             "remaining": 2099,
+            "limit": 2310,  # 10 % credit margin
         }
+        assert body["status"] == "ok" and body["resumes_at"] is None
         assert (body["week"]["allowance"], body["week"]["remaining"]) == (700, 699)
         assert body["cost_usd_month"] is None
         assert [e["note"] for e in client.get(base + "/ledger").json()] == [
@@ -182,3 +185,58 @@ def test_plan_and_grants_are_platform_only_and_raise_allowance(env: Env) -> None
         assert client.get(base).status_code == 403
         actor["user"] = user(env.org, "operator")
         assert client.get(base).status_code == 403
+
+
+def plan(env: Env, weekly: int, monthly: int, overdraft: int) -> None:
+    env.session.add(
+        CreditPlanModel(
+            organization_id=env.org,
+            package_name="Prueba",
+            monthly_credits=monthly,
+            weekly_credits=weekly,
+            overdraft_percent=overdraft,
+            starts_at=NOW - timedelta(days=1),
+            updated_at=NOW,
+        )
+    )
+    env.session.commit()
+
+
+def test_status_goes_ok_warning_overdraft_paused_and_a_grant_resumes(env: Env) -> None:
+    def status() -> tuple[str, int | None]:
+        usage = service(env.session).snapshot(env.org)
+        return usage.status, usage.week.limit
+
+    assert service(env.session).snapshot(env.org).status == "no_plan"
+    plan(env, weekly=10, monthly=40, overdraft=20)
+    for _ in range(7):
+        env.job("gpt-6-luna", (1000, 100))  # 1 credit per response
+    assert status() == ("ok", 12)
+    env.job("gpt-6-luna", (1000, 100))
+    assert status()[0] == "warning"  # 8 of 10
+    env.job("gpt-6-luna", (1000, 100))
+    env.job("gpt-6-luna", (1000, 100))
+    assert status()[0] == "overdraft"  # package spent, margin in use
+    env.job("gpt-6-luna", (1000, 100))
+    env.job("gpt-6-luna", (1000, 100))
+    usage = service(env.session).snapshot(env.org)
+    assert usage.status == "paused" and usage.resumes_at == usage.week.ends_at
+    env.session.add(
+        CreditLedgerModel(
+            organization_id=env.org,
+            kind="grant",
+            credits=5,
+            note="Recarga",
+            created_at=NOW,
+        )
+    )
+    env.session.commit()
+    assert status() == ("warning", 18)  # 12 of 15
+
+
+def test_month_running_out_pauses_until_the_month_ends(env: Env) -> None:
+    plan(env, weekly=3, monthly=3, overdraft=0)
+    for _ in range(3):
+        env.job("gpt-6-luna", (1000, 100))
+    usage = service(env.session).snapshot(env.org)
+    assert usage.status == "paused" and usage.resumes_at == usage.month.ends_at

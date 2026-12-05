@@ -263,13 +263,20 @@ async function renderOverview(organizationId) {
   const weekday = (day) => new Intl.DateTimeFormat("es-PE", { weekday: "short", timeZone: "UTC" }).format(new Date(day + "T12:00:00Z"));
   const days = home.days.map((d) => `<div class="home-day" title="${d.conversations} conversaciones"><span class="home-day-count">${d.conversations}</span><span class="home-day-bar" style="height:${Math.max(4, Math.round(d.conversations / peak * 100))}%"></span><small>${escapeHtml(weekday(d.day))}</small></div>`).join("");
   state.homeTodo = home.todo;
-  return `${header("Hola, esto hizo Luri por ti", "Resumen de los últimos 7 días.")}${onboarding.error ? "" : setupMarkup(window.LuriSetup.steps({onboarding, bot, credits}))}
+  return `${header("Hola, esto hizo Luri por ti", "Resumen de los últimos 7 días.")}${creditAlertMarkup(credits)}${onboarding.error ? "" : setupMarkup(window.LuriSetup.steps({onboarding, bot, credits}))}
     ${kpis ? `<div class="metric-grid">${kpis}</div>` : ""}
     <div class="home-grid">
       <article class="panel"><h4>Para hoy</h4>${todo}</article>
       ${funnel ? `<article class="panel"><h4>Embudo de clientes</h4><div class="home-funnel">${funnel}</div></article>` : ""}
     </div>
     ${days ? `<article class="panel"><h4>Conversaciones por día</h4><div class="home-days">${days}</div></article>` : ""}`;
+}
+
+function creditAlertMarkup(credits) {
+  const alert = window.LuriHome.creditAlert(credits);
+  if (!alert) return "";
+  return '<div class="credit-alert ' + alert.level + '" role="' + (alert.level === "danger" ? "alert" : "status") + '"><strong>' +
+    escapeHtml(alert.title) + "</strong><p>" + escapeHtml(alert.text) + "</p></div>";
 }
 
 function mountOverview(content) {
@@ -332,9 +339,10 @@ function creditsMarkup(credits, ledger) {
     '<label>Nota (pago, referencia)<input name="note" maxlength="200" required></label>' +
     '<p class="form-error" role="alert"></p><button class="primary-button compact-button">Registrar recarga</button></form></details>' : "";
   const history = (ledger.error ? [] : ledger).map((item) => "<li>" + escapeHtml(formatDate(item.created_at)) + " · " + (item.credits > 0 ? "+" : "") + item.credits + " · " + escapeHtml(item.note) + "</li>").join("");
-  return '<section class="panel ai-panel" aria-label="Créditos"><h4>Créditos de IA</h4>' +
+  return '<section class="panel ai-panel" aria-label="Créditos"><h4>Créditos de IA</h4>' + creditAlertMarkup(credits) +
     '<p class="field-hint">' + (plan ? "Paquete " + escapeHtml(plan.package_name) + ": " + plan.monthly_credits + " créditos al mes, hasta " + plan.weekly_credits + " por semana." +
       (credits.extra_credits ? " Recargas extra este mes: " + credits.extra_credits + "." : "") : "Aún no tienes un paquete asignado; mostramos tu consumo.") +
+    (plan && plan.overdraft_percent ? " Margen de crédito: " + plan.overdraft_percent + "% extra si se acaba el paquete; después Luri pasa los clientes a tu equipo." : "") +
     " Los mensajes fijos no consumen créditos.</p>" + meter("Esta semana", credits.week) + meter("Este mes", credits.month) +
     (credits.cost_usd_month === null || credits.cost_usd_month === undefined ? "" : '<p class="field-hint">Costo real de IA este mes (solo Luri): US$ ' + credits.cost_usd_month.toFixed(2) + "</p>") +
     (history ? '<details><summary>Historial de recargas</summary><ul class="credit-history">' + history + "</ul></details>" : "") + admin + "</section>";

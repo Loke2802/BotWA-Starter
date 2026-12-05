@@ -256,3 +256,10 @@ button:focus-visible,textarea:focus-visible { outline:3px solid #14b8a6; outline
 .setup-steps li.done .setup-check { background: #1f7a4d; border-color: #1f7a4d; }
 .setup-label { flex: 1; }
 .sr-only { clip: rect(0 0 0 0); height: 1px; overflow: hidden; position: absolute; width: 1px; }
+
+/* Aviso de créditos */
+.credit-alert { border-left: 4px solid; border-radius: 10px; margin-bottom: 16px; padding: 12px 16px; }
+.credit-alert p { margin: 4px 0 0; }
+.credit-alert.info { background: #eeedfe; border-color: #534ab7; }
+.credit-alert.warn { background: #fff7e6; border-color: #d97706; }
+.credit-alert.danger { background: #fdecec; border-color: #c62828; }

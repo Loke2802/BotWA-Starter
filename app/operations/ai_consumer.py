@@ -261,13 +261,17 @@ async def dispatch_one(service: AIService) -> bool:
                 )
                 job.outbound_id = ids[0]
                 if (
-                    config.website_sales_follow_up
+                    (config.website_sales_follow_up or config.follow_up_replies)
                     and result.get("website_follow_up")
                     and notice_key is None
                     and job.sequence == 1
                 ):
                     processor.enqueue_website_reminders(
-                        job.receipt_id, context, message.external_recipient_id, job.id
+                        job.receipt_id,
+                        context,
+                        message.external_recipient_id,
+                        job.id,
+                        tuple(config.follow_up_replies),
                     )
                 job.result_ciphertext = None
             attempt_id = job.outbound_id

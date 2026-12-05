@@ -121,7 +121,8 @@ def prepare_reminder(
     config = configuration(session, settings, job.organization_id, job.bot_id)
     if (
         config is None
-        or not config.website_sales_follow_up
+        or not (config.website_sales_follow_up or config.follow_up_replies)
+        or (config.follow_up_replies and step > len(config.follow_up_replies))
         or bot is None
         or channel is None
         or channel.status != "active"
@@ -214,6 +215,9 @@ def prepare_reminder(
     if due > utc(now):
         attempt.next_attempt_at = due
         return None
-    return ReminderDelivery(
-        conversation.id, conversation.external_customer_id, REMINDER_TEXT[step]
+    text = (
+        config.follow_up_replies[step - 1]
+        if config.follow_up_replies
+        else REMINDER_TEXT[step]
     )
+    return ReminderDelivery(conversation.id, conversation.external_customer_id, text)

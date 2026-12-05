@@ -58,6 +58,10 @@ def config_hash(config: AIConfig) -> str:
         excluded.add("website_sales_intake")
     if not config.website_sales_follow_up:
         excluded.add("website_sales_follow_up")
+    if config.opening_reply is None:
+        excluded.add("opening_reply")
+    if not config.follow_up_replies:
+        excluded.add("follow_up_replies")
     return hashlib.sha256(config.model_dump_json(exclude=excluded).encode()).hexdigest()
 
 

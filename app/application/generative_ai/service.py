@@ -642,13 +642,17 @@ class AIService:
                 m["direction"] == "outbound" for m in snapshot["history"]
             )
             intake_reply = (
-                website_intake_reply(
-                    customer_text,
-                    first_reply=first_reply,
-                    business_known="negocio" in snapshot["memory"],
+                config.opening_reply
+                if config.opening_reply and len(snapshot["history"]) == 1
+                else (
+                    website_intake_reply(
+                        customer_text,
+                        first_reply=first_reply,
+                        business_known="negocio" in snapshot["memory"],
+                    )
+                    if config.website_sales_intake and len(snapshot["history"]) == 1
+                    else None
                 )
-                if config.website_sales_intake and len(snapshot["history"]) == 1
-                else None
             )
             discovery = (
                 Discovery(
@@ -834,7 +838,11 @@ class AIService:
                     )
                 self.release_reservations(session, job_id)
                 delivery = {"reply": reply, "handoff": result.handoff_requested}
-                if config.website_sales_follow_up and intake_reply == WEBSITE_GREETING:
+                if (
+                    config.website_sales_follow_up and intake_reply == WEBSITE_GREETING
+                ) or (
+                    config.follow_up_replies and intake_reply == config.opening_reply
+                ):
                     delivery["website_follow_up"] = True
                 job.result_ciphertext = self.cipher.encrypt(json.dumps(delivery))
                 append_non_user_audit(

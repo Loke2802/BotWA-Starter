@@ -764,6 +764,88 @@ async def test_website_reminder_delivery_rules(
         assert cipher().decrypt(last.message_ciphertext) == REMINDER_TEXT[2]
 
 
+async def test_custom_opening_and_follow_up_without_inference(
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = datetime(2040, 5, 1, 15, 0, tzinfo=UTC)  # 10:00 Lima
+    factory = get_whatsapp_live_message_processor
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> "FixedClock":
+            return cls.fromtimestamp(clock.timestamp(), tz)
+
+    def processor_at_clock(*args: Any, **kwargs: Any) -> Any:
+        processor = factory(*args, **kwargs)
+        processor._now = lambda: clock
+        return processor
+
+    monkeypatch.setattr(ai_consumer, "datetime", FixedClock)
+    monkeypatch.setattr(
+        ai_consumer, "get_whatsapp_live_message_processor", processor_at_clock
+    )
+    opening = "¿Qué servicio te gustaría reservar?"
+    follow_up = "Sigo por aquí para ayudarte a separar tu cita."
+    with runtime.sessions() as session:
+        bot = session.get(BotModel, runtime.channel.bot_id)
+        assert bot is not None
+        bot.timezone = "America/Lima"
+        bot.settings = {
+            "generative_ai": AIConfig(
+                enabled=True,
+                whatsapp_ads_only=True,
+                opening_reply=opening,
+                follow_up_replies=[follow_up],
+            ).model_dump()
+        }
+        session.commit()
+    await runtime.inbound(text="Hola, vi su anuncio", ad_source_id="1500")
+    assert await runtime.service.run_once()
+    with runtime.sessions() as session:
+        job = session.scalars(select(AIJobModel)).one()
+        conversation = session.get(ConversationModel, job.conversation_id)
+        receipt = session.get(InboundMessageReceiptModel, job.receipt_id)
+        assert conversation is not None and receipt is not None
+        conversation.last_inbound_at = receipt.received_at = clock
+        session.commit()
+    assert await dispatch_one(runtime.service)
+    assert not runtime.provider.calls
+    with runtime.sessions() as session:
+        greeting = session.scalars(select(OutboundMessageAttemptModel)).all()
+        texts = sorted(cipher().decrypt(a.message_ciphertext) for a in greeting)
+        # The opening plus one queued follow-up: the unused second step is absent.
+        assert texts == sorted([opening, follow_up])
+    clock += timedelta(seconds=2)
+    assert await dispatch_one(runtime.service)
+    clock += timedelta(hours=4)
+    assert await dispatch_website_reminder(runtime.service)
+    assert not runtime.provider.calls
+    with runtime.sessions() as session:
+        sent = session.scalars(
+            select(OutboundMessageAttemptModel).where(
+                OutboundMessageAttemptModel.status == "sent"
+            )
+        ).all()
+        assert sorted(cipher().decrypt(a.message_ciphertext) for a in sent) == sorted(
+            [opening, follow_up]
+        )
+
+
+def test_follow_up_replies_validation() -> None:
+    with pytest.raises(ValidationError):
+        AIConfig(follow_up_replies=["Hola"], whatsapp_ads_only=True)
+    with pytest.raises(ValidationError):
+        AIConfig(opening_reply="Hola", follow_up_replies=["Sigo aquí"])
+    with pytest.raises(ValidationError):
+        AIConfig(
+            opening_reply="Hola",
+            whatsapp_ads_only=True,
+            follow_up_replies=["a", "b", "c"],
+        )
+    with pytest.raises(ValidationError):
+        AIConfig(opening_reply="Hola", whatsapp_ads_only=True, follow_up_replies=[" "])
+
+
 @pytest.mark.parametrize("model", [None, "gpt-6.1-terra"])
 async def test_bot_model_override(runtime: Runtime, model: AIModel | None) -> None:
     terra = FakeProvider()
@@ -885,6 +967,8 @@ def test_pilot_contract_and_legacy_hash() -> None:
             "handoff_adviser_name",
             "website_sales_intake",
             "website_sales_follow_up",
+            "opening_reply",
+            "follow_up_replies",
         }
     )
     assert config_hash(CONFIG) == hashlib.sha256(legacy.encode()).hexdigest()

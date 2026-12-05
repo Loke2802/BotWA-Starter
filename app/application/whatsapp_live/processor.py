@@ -748,18 +748,23 @@ class WhatsAppLiveMessageProcessor:
         context: ResolvedChannelContext,
         recipient: str,
         job_id: UUID,
+        texts: tuple[str, ...] = (),
     ) -> None:
-        if any(len(text) > self._max_text_chars for text in REMINDER_TEXT.values()):
+        """Queue the fixed follow-ups; empty texts keep the website defaults."""
+        texts = texts or tuple(REMINDER_TEXT[step] for step in REMINDER_STEPS)
+        if any(len(text) > self._max_text_chars for text in texts):
             return
         now = self._now()
-        for step, delay in zip(REMINDER_STEPS, (FIRST_DELAY, LAST_DELAY), strict=True):
+        for step, delay, text in zip(
+            REMINDER_STEPS, (FIRST_DELAY, LAST_DELAY), texts, strict=False
+        ):
             self._enqueue_outbound(
                 receipt_id,
                 context,
                 OutboundChannelMessage(
                     channel_type="whatsapp",
                     external_recipient_id=recipient,
-                    text=REMINDER_TEXT[step],
+                    text=text,
                 ),
                 idempotency_key=reminder_key(job_id, step),
                 deliver_after=now + delay,

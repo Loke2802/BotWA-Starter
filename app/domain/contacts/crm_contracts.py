@@ -49,6 +49,8 @@ class CustomerItem(BaseModel):
     lead_stage: LeadStage | None = None
     lead_reason: str | None = None
     lead_handed_off: bool = False
+    lead_suggestion: Literal["proposal", "customer"] | None = None
+    lead_suggestion_reason: str | None = None
 
 
 class LeadNeed(BaseModel):

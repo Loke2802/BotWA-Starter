@@ -81,7 +81,22 @@ class CrmService:
             lead_stage=insight.stage if insight else None,
             lead_reason=insight.reason if insight else None,
             lead_handed_off=insight.handed_off if insight else False,
+            **self._suggestion(profile, insight),
         )
+
+    @staticmethod
+    def _suggestion(
+        profile: CustomerProfileModel | None, insight: LeadInsight | None
+    ) -> dict[str, str | None]:
+        """Only suggest a step forward from the team's current classification."""
+        manual = profile.classification if profile else "lead"
+        ahead = {"lead": ("proposal", "customer"), "proposal": ("customer",)}
+        if insight and insight.suggestion in ahead.get(manual, ()):
+            return {
+                "lead_suggestion": insight.suggestion,
+                "lead_suggestion_reason": insight.suggestion_reason,
+            }
+        return {}
 
     @staticmethod
     def _stage(

@@ -1,6 +1,6 @@
 import base64
 from collections.abc import Generator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID as UUID_
 from uuid import uuid4
 
@@ -436,3 +436,108 @@ def test_viewer_sees_stage_but_not_what_customer_said(crm, monkeypatch):  # type
     ).json()
     assert detail["lead_stage"] == "interested"
     assert detail["lead_needs"] == []
+
+
+def test_stage_suggestions_rules() -> None:
+    from app.application.contacts.lead_stage import ChatEvent, suggest
+
+    at = datetime(2026, 12, 3, 15, tzinfo=UTC)
+
+    def adviser(text: str = "", kind: str = "text") -> ChatEvent:
+        return ChatEvent(True, kind, text, at)
+
+    def customer(text: str) -> ChatEvent:
+        return ChatEvent(False, "text", text, at)
+
+    def kind(events: list[ChatEvent]) -> str | None:
+        hint = suggest(events)
+        return hint[0] if hint else None
+
+    assert suggest([]) is None
+    assert suggest([adviser("Hola, ¿cómo estás?"), customer("acepto")]) is None
+    assert suggest([adviser(kind="document")]) == (
+        "proposal",
+        "El asesor envió un documento el 03/12.",
+    )
+    assert kind([adviser("Te paso la cotización: S/ 1500")]) == "proposal"
+    assert kind([adviser("Serían 800 soles")]) == "proposal"
+    # Closing words only count after a proposal, and "ok"/"dale" never do.
+    assert (
+        kind([customer("¿a qué cuenta deposito?"), adviser(kind="document")])
+        == "proposal"
+    )
+    assert kind([adviser(kind="document"), customer("dale ok")]) == "proposal"
+    for closing in ("Acepto la propuesta", "¿A qué número de cuenta?", "ya te yapeé"):
+        assert kind([adviser(kind="document"), customer(closing)]) == "customer"
+
+
+def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-untyped-def]
+    from app.infrastructure.models.bot import BotModel
+    from app.infrastructure.models.conversation import ConversationModel
+    from app.infrastructure.models.human_handoff import HandoffSessionModel
+    from app.infrastructure.models.message import MessageModel
+
+    client, session, actor, _, service = crm
+    org = actor.organization_id
+    bot = BotModel(
+        id=uuid4(), organization_id=org, name="Luri", slug="luri", settings={}
+    )
+    session.add(bot)
+    url = f"/organizations/{org}/crm/customers"
+    contact_id = client.post(url, json=payload()).json()["id"]
+    conversation = ConversationModel(
+        id=uuid4(),
+        company_id="kmp",
+        customer_id="c1",
+        organization_id=org,
+        bot_id=bot.id,
+        contact_id=UUID_(contact_id),
+    )
+    session.add(conversation)
+    session.flush()
+    session.add(
+        HandoffSessionModel(
+            conversation_id=conversation.id,
+            organization_id=org,
+            bot_id=bot.id,
+            status="human_active",
+            requested_at=datetime.now(UTC),
+            last_activity_at=datetime.now(UTC),
+        )
+    )
+    start = datetime(2026, 12, 3, 15, tzinfo=UTC)
+
+    def message(role: str, direction: str, text: str, kind: str, minutes: int) -> None:
+        session.add(
+            MessageModel(
+                conversation_id=conversation.id,
+                role=role,
+                content="",
+                organization_id=org,
+                bot_id=bot.id,
+                direction=direction,
+                message_type=kind,
+                text_ciphertext=service.cipher.encrypt(text),
+                occurred_at=start + timedelta(minutes=minutes),
+            )
+        )
+
+    message("human", "outbound", "[contenido no disponible]", "document", 1)
+    session.commit()
+    item = client.get(url).json()["items"][0]
+    assert item["classification"] == "lead"
+    assert item["lead_suggestion"] == "proposal"
+
+    message("user", "inbound", "Perfecto, ¿a qué cuenta deposito?", "text", 2)
+    session.commit()
+    detail = client.get(f"{url}/{contact_id}").json()
+    assert detail["lead_suggestion"] == "customer"
+    assert detail["classification"] == "lead"
+
+    edit = {
+        "display_name": "Cliente ficticio",
+        "classification": "customer",
+        "version": 1,
+    }
+    assert client.put(f"{url}/{contact_id}", json=edit).status_code == 200
+    assert client.get(f"{url}/{contact_id}").json()["lead_suggestion"] is None

@@ -33,10 +33,10 @@
     const ready = (code) => status[code]?.status === "ready" || status[code]?.status === "not_applicable";
     const ai = bot?.settings?.generative_ai || {};
     const list = [
-      {key: "profile", label: "Perfil del negocio y forma de hablar", owner: "you", view: "configuration", done: ready("business_configuration")},
+      {key: "profile", label: "Perfil del negocio y forma de hablar", owner: "you", view: "onboarding", done: ready("business_configuration")},
       {key: "catalog", label: "Catálogo de servicios publicado", owner: "you", view: "configuration", done: ready("knowledge")},
-      {key: "messages", label: "Bienvenida y seguimientos", owner: "you", view: "configuration", done: Boolean(ai.opening_reply)},
-      {key: "questions", label: "Preguntas obligatorias para calificar", owner: "you", view: "configuration", done: (ai.needs || []).some((n) => n.required)},
+      {key: "messages", label: "Bienvenida y seguimientos", owner: "you", view: "onboarding", done: Boolean(ai.opening_reply)},
+      {key: "questions", label: "Preguntas obligatorias para calificar", owner: "you", view: "onboarding", done: (ai.needs || []).some((n) => n.required)},
       {key: "team", label: "Dueño con acceso al portal", owner: "you", view: "team", done: ready("owner_ready")},
       {key: "whatsapp", label: "WhatsApp conectado", owner: "luri", done: ready("whatsapp")},
     ];

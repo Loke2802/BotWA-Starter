@@ -451,3 +451,103 @@ def test_prd_regressions(runtime: Runtime) -> None:
     assert roles.status_code == 200
     assert "bots.create" in roles.json()["roles"][1]["permissions"]
     assert org_response.status_code == 200
+
+
+def test_owner_edits_qualification_questions_from_templates(runtime: Runtime) -> None:
+    client = runtime.client
+    org_a = create_organization(client, "acme")
+    org_b = create_organization(client, "beta")
+    create_user(client, org_a, "owner-a@example.com")
+    create_user(client, org_b, "owner-b@example.com")
+    token_a = login(client, "owner-a@example.com")
+    token_b = login(client, "owner-b@example.com")
+    need = {"question": "¿Qué?", "attribute": "s", "comparison": "equals"}
+    ai = {
+        "enabled": True,
+        "daily_jobs": 23,
+        "needs": [{**need, "key": "servicio"}, {**need, "key": "dia"}],
+    }
+    bot = create_bot(client, token_a, {"settings": {"generative_ai": ai, "other": 7}})
+    path = f"/bots/{bot['id']}/ai-questions"
+    templates = client.get("/ai-question-templates", headers=auth_header(token_a))
+    salon = templates.json()["templates"]["salon"]["questions"]
+    assert {"servicio", "turno"} <= {q["key"] for q in salon}
+
+    opened = {
+        "questions": [
+            {"key": "servicio", "question": "¿Qué?", "required": False},
+            {"key": "dia", "question": "¿Qué?", "required": False},
+        ],
+        "adviser_name": None,
+    }
+    request = {
+        "questions": [
+            {"key": "servicio", "question": " ¿Qué  servicio? ", "required": True},
+            {"key": "turno", "question": "¿Mañana o tarde?"},
+            {"question": "¿Tienes alguna alergia?", "required": True},
+        ],
+        "adviser_name": " Ana ",
+        "expected": opened,
+    }
+    assert (
+        client.put(path, json=request, headers=auth_header(token_b)).status_code == 403
+    )
+    changed = client.put(path, json=request, headers=auth_header(token_a))
+    assert changed.status_code == 200, changed.text
+    saved = changed.json()["bot"]["settings"]
+    assert saved["other"] == 7 and saved["generative_ai"]["daily_jobs"] == 23
+    assert saved["generative_ai"]["handoff_adviser_name"] == "Ana"
+    custom = "tienes_alguna_alergia"
+    assert saved["generative_ai"]["needs"] == [
+        # An existing question keeps how it matches the catalog.
+        {**need, "key": "servicio", "question": "¿Qué servicio?", "required": True},
+        {
+            "key": "turno",
+            "question": "¿Mañana o tarde?",
+            "kind": "text",
+            "required": False,
+            "attribute": "turno",
+            "comparison": "contains",
+        },
+        {
+            "key": custom,
+            "question": "¿Tienes alguna alergia?",
+            "kind": "text",
+            "required": True,
+            "attribute": custom,
+            "comparison": "contains",
+        },
+    ]
+    # Opened before this change: reject instead of overwriting.
+    assert (
+        client.put(path, json=request, headers=auth_header(token_a)).status_code == 409
+    )
+
+    current = {
+        "questions": [
+            {"key": "servicio", "question": "¿Qué servicio?", "required": True},
+            {"key": "turno", "question": "¿Mañana o tarde?", "required": False},
+            {"key": custom, "question": "¿Tienes alguna alergia?", "required": True},
+        ],
+        "adviser_name": "Ana",
+    }
+    servicio = {"key": "servicio", "question": "¿Qué?"}
+    for invalid in (
+        {"questions": [{"key": "no_existe", "question": "¿Qué?"}]},
+        {"questions": [servicio, servicio]},
+        {"questions": [{"question": "¿Qué?"}] * 21},
+        {"adviser_name": "1 Ana"},
+    ):
+        response = client.put(
+            path,
+            json={**request, **invalid, "expected": current},
+            headers=auth_header(token_a),
+        )
+        assert response.status_code == 422, invalid
+    cleared = client.put(
+        path,
+        json={"questions": [], "adviser_name": "", "expected": current},
+        headers=auth_header(token_a),
+    )
+    cleared_ai = cleared.json()["bot"]["settings"]["generative_ai"]
+    assert cleared_ai["needs"] == [] and "handoff_adviser_name" not in cleared_ai

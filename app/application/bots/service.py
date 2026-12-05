@@ -14,10 +14,13 @@ from app.domain.bot.contracts import (
     Bot,
     BotAIMessagesUpdate,
     BotAIModelUpdate,
+    BotAIQuestionsUpdate,
     BotCreate,
     BotUpdate,
     ai_messages_snapshot,
+    ai_questions_snapshot,
 )
+from app.domain.bot.question_templates import question_key, template_needs
 from app.domain.user.contracts import User
 from app.infrastructure.models.bot import BotModel
 from app.infrastructure.repositories.bot_repository import BotRepository
@@ -308,6 +311,65 @@ class BotService:
         except ValidationError as exc:
             raise BotValidationError(
                 "Revisa los mensajes: cada uno debe tener entre 1 y 1000 caracteres."
+            ) from exc
+
+    def update_ai_questions(
+        self, bot_id: UUID, request: BotAIQuestionsUpdate, actor: User
+    ) -> Bot:
+        model = self._get_visible_model(bot_id, actor, "bots.update")
+        self._session.refresh(model, with_for_update=True)
+        settings = dict(model.settings or {})
+        ai = settings.get("generative_ai", {})
+        if not isinstance(ai, dict):
+            raise BotConflictError("La configuración de IA requiere revisión.")
+        if ai_questions_snapshot(ai) != request.expected:
+            raise BotConflictError(
+                "Otra persona cambió estas preguntas. Actualiza la página."
+            )
+        current = {
+            str(n["key"]): n
+            for n in ai.get("needs", [])
+            if isinstance(n, dict) and n.get("key")
+        }
+        templates = template_needs()
+        # A new question never takes an existing or template key (their meaning stays).
+        taken = set(current) | set(templates)
+        needs: list[dict[str, object]] = []
+        for item in request.questions:
+            text = " ".join(item.question.split())
+            if item.key is None:
+                key = question_key(text, taken)
+                base: dict[str, object] = {
+                    "kind": "text",
+                    "attribute": key,
+                    "comparison": "contains",
+                }
+            elif item.key in current or item.key in templates:
+                key, base = item.key, current.get(item.key) or templates[item.key]
+            else:
+                raise BotValidationError(
+                    "Hay preguntas que ya no existen. Actualiza la página."
+                )
+            if any(n["key"] == key for n in needs):
+                raise BotValidationError("Hay preguntas repetidas.")
+            taken.add(key)
+            needs.append(
+                {**base, "key": key, "question": text, "required": item.required}
+            )
+        updated = {**ai, "needs": needs}
+        updated.pop("handoff_adviser_name", None)
+        adviser = (request.adviser_name or "").strip()
+        if adviser:
+            updated["handoff_adviser_name"] = adviser
+        if updated == ai:
+            return self._to_domain(model)
+        settings["generative_ai"] = updated
+        try:
+            return self.update(bot_id, BotUpdate(settings=settings), actor=actor)
+        except ValidationError as exc:
+            raise BotValidationError(
+                "Revisa las preguntas (hasta 200 caracteres) y el nombre del asesor "
+                "(empieza con una letra, en una sola línea)."
             ) from exc
 
     def activate(self, bot_id: UUID, actor: User) -> Bot:

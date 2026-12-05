@@ -117,6 +117,42 @@ class BotAIMessagesUpdate(BaseModel):
     expected: dict[str, object]
 
 
+def ai_questions_snapshot(ai: dict[str, object]) -> dict[str, object]:
+    """What the questionnaire shows; sent back as `expected`."""
+    needs = ai.get("needs")
+    return {
+        "questions": [
+            {
+                "key": n.get("key"),
+                "question": n.get("question"),
+                "required": bool(n.get("required")),
+            }
+            for n in (needs if isinstance(needs, list) else [])
+            if isinstance(n, dict)
+        ],
+        "adviser_name": ai.get("handoff_adviser_name"),
+    }
+
+
+class BotAIQuestion(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # An existing or template key; none for the owner's own new question.
+    key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    question: str = Field(min_length=1, max_length=200)
+    required: bool = False
+
+
+class BotAIQuestionsUpdate(BaseModel):
+    """Owner-editable qualification questions and adviser name; the rest stays."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    questions: list[BotAIQuestion] = Field(default_factory=list, max_length=20)
+    adviser_name: str | None = Field(default=None, max_length=60)
+    expected: dict[str, object]
+
+
 class AISettingsValidation(BaseModel):
     @field_validator("settings", check_fields=False)
     @classmethod

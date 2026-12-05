@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     ai_max_attempts: int = Field(default=2, ge=1, le=3)
     ai_job_max_age_seconds: int = Field(default=300, ge=60, le=1800)
     ai_daily_call_limit: int = Field(default=500, ge=1, le=5000)
+    # Credits charged per AI response block, by model prefix; unknown models cost 1.
+    ai_credit_rates: dict[str, int] = Field(
+        default_factory=lambda: {"gpt-6-luna": 1, "gpt-6.1-terra": 3}
+    )
+    ai_credit_block_tokens: int = Field(default=20000, ge=1000, le=1_000_000)
+    # USD per 1M tokens as [input, output], by model prefix; empty = cost unknown.
+    ai_model_prices_usd: dict[str, tuple[float, float]] = Field(default_factory=dict)
 
     app_name: str = "BotWA Starter"
     environment: Environment = Environment.DEVELOPMENT

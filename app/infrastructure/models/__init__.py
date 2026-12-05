@@ -34,6 +34,7 @@ from app.infrastructure.models.conversation import ConversationModel
 from app.infrastructure.models.conversation_state_history import (
     ConversationStateHistoryModel,
 )
+from app.infrastructure.models.credits import CreditLedgerModel, CreditPlanModel
 from app.infrastructure.models.customer_profile import CustomerProfileModel
 from app.infrastructure.models.human_handoff import (
     HandoffEventModel,
@@ -74,6 +75,8 @@ __all__ = [
     "AIJobModel",
     "AIMemoryModel",
     "AIAttemptModel",
+    "CreditLedgerModel",
+    "CreditPlanModel",
     "CustomerProfileModel",
     "AutomationExecutionModel",
     "AutomationTaskExecutionModel",

@@ -202,3 +202,9 @@ button:focus-visible,textarea:focus-visible { outline:3px solid #14b8a6; outline
 }
 .catalog-table { width:100%; border-collapse:collapse; margin:10px 0; font-size:13px; }
 .catalog-table th, .catalog-table td { border-bottom:1px solid #e3e6ee; padding:6px 8px; text-align:left; }
+.credit-meter { margin:10px 0; }
+.credit-meter p { margin:4px 0; font-size:13px; }
+.credit-bar { height:8px; border-radius:4px; background:#e3e6ee; overflow:hidden; }
+.credit-bar span { display:block; height:100%; background:#4f46e5; }
+.credit-bar.warn span { background:#d97706; }
+.credit-history { margin:6px 0; padding-left:18px; font-size:13px; }

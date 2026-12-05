@@ -84,7 +84,6 @@ def customers(
             "curious",
             "interested",
             "qualified",
-            "with_adviser",
             "proposal",
             "customer",
             "inactive",

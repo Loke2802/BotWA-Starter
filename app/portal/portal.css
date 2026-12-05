@@ -146,7 +146,6 @@ th { color: #6f7891; font-size: 11px; letter-spacing: .04em; text-transform: upp
 .status.curious { background:#eff1f5; color:#586176; }
 .status.interested { background:#fff4e0; color:#8a5300; }
 .status.qualified { background:#e3f1ff; color:#0b5cad; }
-.status.with_adviser { background:#f0eaff; color:#6336ad; }
 .status.proposal { background:#ffe9f1; color:#a3195b; }
 .crm-metrics { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
 .crm-contact-meta small { color:#586176; max-width:260px; }

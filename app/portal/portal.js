@@ -270,6 +270,36 @@ const aiModelLabels = {
 };
 const sourceStatusLabels = { draft: "Borrador", published: "Publicada", archived: "Archivada" };
 
+function creditsMarkup(credits, ledger) {
+  if (credits.error) return "";
+  const day = (value) => new Intl.DateTimeFormat("es-PE", { dateStyle: "medium" }).format(new Date(value));
+  const meter = (label, period) => {
+    const percent = period.allowance ? Math.min(100, Math.round(period.used / period.allowance * 100)) : 0;
+    return '<div class="credit-meter"><p><strong>' + label + "</strong> · " + escapeHtml(day(period.starts_at)) + " al " + escapeHtml(day(period.ends_at)) + "</p>" +
+      (period.allowance === null ? "" : '<div class="credit-bar' + (percent >= 80 ? " warn" : "") + '"><span style="width:' + percent + '%"></span></div>') +
+      "<p>" + period.used + (period.allowance === null ? "" : " de " + period.allowance) + " créditos usados · " + period.responses + " respuestas de IA" +
+      (period.remaining === null ? "" : " · quedan " + Math.max(0, period.remaining)) + "</p></div>";
+  };
+  const plan = credits.plan;
+  const isAdmin = state.user?.role === "platform_admin";
+  const admin = isAdmin ? '<details class="ai-source-create"><summary>Administrar paquete (solo Luri)</summary>' +
+    '<form id="credit-plan-form"><label>Paquete<input name="package_name" maxlength="80" required value="' + escapeHtml(plan?.package_name || "") + '"></label>' +
+    '<label>Créditos por mes<input name="monthly_credits" type="number" min="0" required value="' + (plan?.monthly_credits ?? "") + '"></label>' +
+    '<label>Tope semanal<input name="weekly_credits" type="number" min="0" required value="' + (plan?.weekly_credits ?? "") + '"></label>' +
+    '<label>Margen de crédito (%)<input name="overdraft_percent" type="number" min="0" max="50" required value="' + (plan?.overdraft_percent ?? 10) + '"></label>' +
+    '<p class="form-error" role="alert"></p><button class="primary-button compact-button">Guardar paquete</button></form>' +
+    '<form id="credit-grant-form"><label>Recarga extra (créditos)<input name="credits" type="number" min="1" required></label>' +
+    '<label>Nota (pago, referencia)<input name="note" maxlength="200" required></label>' +
+    '<p class="form-error" role="alert"></p><button class="primary-button compact-button">Registrar recarga</button></form></details>' : "";
+  const history = (ledger.error ? [] : ledger).map((item) => "<li>" + escapeHtml(formatDate(item.created_at)) + " · " + (item.credits > 0 ? "+" : "") + item.credits + " · " + escapeHtml(item.note) + "</li>").join("");
+  return '<section class="panel ai-panel" aria-label="Créditos"><h4>Créditos de IA</h4>' +
+    '<p class="field-hint">' + (plan ? "Paquete " + escapeHtml(plan.package_name) + ": " + plan.monthly_credits + " créditos al mes, hasta " + plan.weekly_credits + " por semana." +
+      (credits.extra_credits ? " Recargas extra este mes: " + credits.extra_credits + "." : "") : "Aún no tienes un paquete asignado; mostramos tu consumo.") +
+    " Los mensajes fijos no consumen créditos.</p>" + meter("Esta semana", credits.week) + meter("Este mes", credits.month) +
+    (credits.cost_usd_month === null || credits.cost_usd_month === undefined ? "" : '<p class="field-hint">Costo real de IA este mes (solo Luri): US$ ' + credits.cost_usd_month.toFixed(2) + "</p>") +
+    (history ? '<details><summary>Historial de recargas</summary><ul class="credit-history">' + history + "</ul></details>" : "") + admin + "</section>";
+}
+
 async function renderConfiguration(organizationId) {
   const botsResult = await loadSafe("/bots");
   const bots = (botsResult.bots || []).filter((bot) => bot.organization_id === organizationId);
@@ -280,9 +310,12 @@ async function renderConfiguration(organizationId) {
   const botPath = "/bots/" + encodeURIComponent(bot.id);
   const sourcesPath = "/organizations/" + encodeURIComponent(organizationId) + botPath + "/knowledge";
   const page = state.configurationBot === bot.id ? state.configurationSourcesPage : 1;
-  const [profileResult, sources] = await Promise.all([
+  const creditsPath = "/organizations/" + encodeURIComponent(organizationId) + "/credits";
+  const [profileResult, sources, credits, ledger] = await Promise.all([
     loadSafe(botPath + "/business-configuration"),
     loadSafe(sourcesPath + "?page=" + page + "&page_size=12"),
+    loadSafe(creditsPath),
+    loadSafe(creditsPath + "/ledger"),
   ]);
   const profile = profileResult.business_configuration;
   const ai = bot.settings?.generative_ai || {};
@@ -370,7 +403,7 @@ async function renderConfiguration(organizationId) {
     '<div class="ai-settings-grid"><section class="panel ai-panel" aria-label="Modelo"><h4>Modelo de IA</h4>' +
     '<p class="field-hint">' + (ai.enabled ? "IA habilitada en este asistente." : "IA desactivada en este asistente.") +
     '</p>' + model + '</section><section class="panel ai-panel" aria-label="Perfil"><h4>Perfil del negocio</h4>' + profileDetails + profileMarkup +
-    '</section></div>' + messagesMarkup + '<section class="panel ai-panel" aria-label="Conocimiento"><h4>Fuentes de conocimiento</h4>' +
+    '</section></div>' + creditsMarkup(credits, ledger) + messagesMarkup +'<section class="panel ai-panel" aria-label="Conocimiento"><h4>Fuentes de conocimiento</h4>' +
     '<p class="field-hint">Las fuentes publicadas pueden usarse en las respuestas del asistente.</p>' +
     '<p class="form-error" id="ai-publish-error" role="alert"></p>' +
     (sources.error ? '<p class="empty">Las fuentes no están disponibles.</p>' : knowledgeItems || '<p class="empty">Aún no hay fuentes en este asistente.</p>') +
@@ -429,6 +462,18 @@ function mountConfiguration() {
     required_needs: data.getAll("required_needs"),
     expected: JSON.parse(messagesForm.dataset.expected),
   }), "Mensajes guardados.");
+  const creditsPath = "/organizations/" + encodeURIComponent(org) + "/credits";
+  bind(root.querySelector("#credit-plan-form"), (data) => write(creditsPath + "/plan", "PUT", {
+    package_name: data.get("package_name").trim(),
+    monthly_credits: Number(data.get("monthly_credits")),
+    weekly_credits: Number(data.get("weekly_credits")),
+    overdraft_percent: Number(data.get("overdraft_percent")),
+  }), "Paquete guardado.");
+  bind(root.querySelector("#credit-grant-form"), (data) => write(creditsPath + "/ledger", "POST", {
+    kind: "grant",
+    credits: Number(data.get("credits")),
+    note: data.get("note").trim(),
+  }), "Recarga registrada.");
   const sourceFields = (data) => ({
     title: data.get("title").trim(),
     content: data.get("content").trim(),

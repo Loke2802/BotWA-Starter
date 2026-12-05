@@ -11,6 +11,7 @@ window.LuriCRM = (() => {
   let filters = {stage:"", status:"active", due:false, page:1};
   function close() { generation++; if (dialog) {dialog.close(); dialog.remove(); dialog = null;} }
   function reset() { close(); filters = {stage:"", status:"active", due:false, page:1}; }
+  function preset(partial) { filters = {stage:"", status:"active", due:false, page:1, ...partial}; }
   function options(values, selected) { return Object.entries(values).map(([key, value]) => `<option value="${esc(key)}" ${key === selected ? "selected" : ""}>${esc(value)}</option>`).join(""); }
   async function render(org, api, refresh) {
     close();
@@ -114,5 +115,5 @@ window.LuriCRM = (() => {
       finally{setBusy(false);}
     });
   }
-  return {render,mount,close,reset};
+  return {render,mount,close,reset,preset};
 })();

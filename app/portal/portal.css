@@ -213,3 +213,31 @@ button:focus-visible,textarea:focus-visible { outline:3px solid #14b8a6; outline
 .setup-steps li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #eef0f5; font-size:14px; }
 .setup-steps li.done { color:#6b7280; }
 .setup-steps small { color:#6b7280; }
+
+/* Inicio */
+.nav-item { align-items: center; display: flex; gap: 10px; }
+.nav-icon { fill: none; flex: none; height: 18px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; width: 18px; }
+.nav-item.active { box-shadow: inset 3px 0 0 #8f88e8; }
+.home-kpi small { color: #6f7891; display: block; font-size: 12px; margin-top: 6px; }
+.home-kpi small.up { color: #1f7a4d; }
+.home-kpi small.down { color: #b45309; }
+.home-kpi .credit-bar { margin-top: 8px; }
+.home-kpi .credit-bar span, .home-bar span, .home-day-bar { background: #534ab7; }
+.home-grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 20px; }
+.home-todo { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.home-todo li { align-items: center; background: #eeedfe; border-radius: 10px; display: flex; gap: 12px; padding: 12px 14px; }
+.home-todo strong { color: #3c3489; font-size: 20px; min-width: 28px; }
+.home-todo span { flex: 1; }
+.home-clear { color: #1f7a4d; margin: 0; }
+.home-funnel { display: grid; gap: 8px; }
+.home-funnel-row { align-items: center; background: none; border: 0; border-radius: 8px; color: inherit; cursor: pointer; display: grid; font: inherit; gap: 12px; grid-template-columns: 130px 1fr 36px; padding: 6px; text-align: left; }
+.home-funnel-row:hover { background: #f4f3fe; }
+.home-funnel-row strong { text-align: right; }
+.home-bar { background: #eeedfe; border-radius: 5px; display: block; height: 12px; overflow: hidden; }
+.home-bar span { border-radius: 5px; display: block; height: 100%; min-width: 2px; }
+.home-days { align-items: end; display: grid; gap: 10px; grid-template-columns: repeat(7, 1fr); height: 170px; }
+.home-day { align-items: center; display: flex; flex-direction: column; gap: 6px; height: 100%; justify-content: flex-end; }
+.home-day-bar { border-radius: 6px 6px 2px 2px; display: block; width: min(42px, 70%); }
+.home-day-count { font-size: 12px; font-weight: 700; }
+.home-day small { color: #6f7891; font-size: 12px; text-transform: capitalize; }
+@media (max-width: 900px) { .home-grid { grid-template-columns: 1fr; } }

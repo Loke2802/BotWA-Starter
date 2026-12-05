@@ -1,11 +1,14 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from app.application.audit.writer import append_user_audit
 from app.application.contacts.identity import ContactIdentityHasher
 from app.application.contacts.lead_stage import ORDER, LeadInsight, load_insights
 from app.application.contacts.registration import preserve_registration
 from app.domain.contacts.crm_contracts import (
+    ActivityDay,
+    CrmActivity,
     CrmAssignee,
     CrmSummary,
     CustomerCreate,
@@ -19,6 +22,8 @@ from app.domain.user.contracts import User
 from app.infrastructure.models.contact import ContactModel
 from app.infrastructure.models.conversation import ConversationModel
 from app.infrastructure.models.customer_profile import CustomerProfileModel
+from app.infrastructure.models.human_handoff import HandoffSessionModel
+from app.infrastructure.models.message import MessageModel
 from app.infrastructure.models.user import UserModel
 from app.infrastructure.repositories.audit_repository import SqlAlchemyAuditRepository
 from app.security.authorization import has_permission, require_scoped_permission
@@ -197,10 +202,13 @@ class CrmService:
         )
         insights = load_insights(self.session, self.cipher, org)
         stages = dict.fromkeys(ORDER, 0)
+        suggestions = 0
         for c, p in self.session.execute(query).all():
             current = self._stage(p, insights.get(c.id))
             if current in stages:
                 stages[current] += 1
+            if self._suggestion(p, insights.get(c.id)):
+                suggestions += 1
         return CrmSummary(
             leads=counts["lead"],
             proposals=counts["proposal"],
@@ -208,10 +216,59 @@ class CrmService:
             customers=counts["customer"],
             inactive=counts["inactive"],
             follow_ups_due=due,
+            suggestions=suggestions,
             can_edit=has_permission(actor, "contacts.update"),
             can_create=has_permission(actor, "contacts.update")
             and has_permission(actor, "contacts.read_sensitive"),
             can_archive=has_permission(actor, "contacts.archive"),
+        )
+
+    def activity(self, org: UUID, actor: User, tz: ZoneInfo) -> CrmActivity:
+        require_scoped_permission(actor, "conversation.read", org)
+        today = datetime.now(tz).date()
+        start = datetime.combine(today - timedelta(days=6), datetime.min.time(), tz)
+        before = start - timedelta(days=7)
+        started = self.session.scalars(
+            select(ConversationModel.started_at).where(
+                ConversationModel.organization_id == org,
+                ConversationModel.started_at >= before,
+            )
+        ).all()
+        days = dict.fromkeys((today - timedelta(days=6 - i) for i in range(7)), 0)
+        previous = 0
+        for moment in started:
+            if moment.tzinfo is None:  # SQLite returns naive datetimes, stored in UTC
+                moment = moment.replace(tzinfo=UTC)
+            local = moment.astimezone(tz)
+            if local < start:
+                previous += 1
+            elif local.date() in days:
+                days[local.date()] += 1
+        # Luri-only: Luri replied, nobody from the team wrote, never handed off.
+        said = select(MessageModel.id).where(
+            MessageModel.conversation_id == ConversationModel.id
+        )
+        handed = select(HandoffSessionModel.id).where(
+            HandoffSessionModel.conversation_id == ConversationModel.id,
+            HandoffSessionModel.status != "bot_active",
+        )
+        luri_only = (
+            self.session.scalar(
+                select(func.count()).where(
+                    ConversationModel.organization_id == org,
+                    ConversationModel.started_at >= start,
+                    said.where(MessageModel.role == "assistant").exists(),
+                    ~said.where(MessageModel.role == "human").exists(),
+                    ~handed.exists(),
+                )
+            )
+            or 0
+        )
+        return CrmActivity(
+            days=[ActivityDay(day=d, conversations=n) for d, n in days.items()],
+            conversations=sum(days.values()),
+            previous=previous,
+            luri_only=luri_only,
         )
 
     def assignees(self, org: UUID, actor: User) -> list[CrmAssignee]:

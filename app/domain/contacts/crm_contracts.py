@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -89,6 +89,21 @@ class CrmSummary(BaseModel):
     customers: int
     inactive: int
     follow_ups_due: int
+    suggestions: int = 0
     can_edit: bool
     can_create: bool
     can_archive: bool
+
+
+class ActivityDay(BaseModel):
+    day: date
+    conversations: int
+
+
+class CrmActivity(BaseModel):
+    """Last 7 days in the business' timezone, compared with the 7 before."""
+
+    days: list[ActivityDay]
+    conversations: int
+    previous: int
+    luri_only: int

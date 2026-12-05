@@ -541,3 +541,37 @@ def test_crm_suggests_but_never_changes_classification(crm):  # type: ignore[no-
     }
     assert client.put(f"{url}/{contact_id}", json=edit).status_code == 200
     assert client.get(f"{url}/{contact_id}").json()["lead_suggestion"] is None
+
+
+def test_detail_links_the_latest_conversation(crm):  # type: ignore[no-untyped-def]
+    from app.infrastructure.models.conversation import ConversationModel
+
+    client, session, actor, other_actor, _ = crm
+    org = actor.organization_id
+    url = f"/organizations/{org}/crm/customers"
+    contact_id = client.post(url, json=payload()).json()["id"]
+    assert client.get(url + "/" + contact_id).json()["conversation_id"] is None
+    now = datetime.now(UTC)
+    old, latest, foreign = uuid4(), uuid4(), uuid4()
+    session.add_all(
+        [
+            ConversationModel(
+                id=conversation_id,
+                company_id="kmp",
+                customer_id=f"c{n}",
+                organization_id=owner,
+                contact_id=UUID_(contact_id),
+                last_message_at=at,
+            )
+            for n, (conversation_id, owner, at) in enumerate(
+                [
+                    (old, org, now - timedelta(days=3)),
+                    (latest, org, now - timedelta(hours=1)),
+                    # Another tenant's row never leaks, even with the same contact.
+                    (foreign, other_actor.organization_id, now),
+                ]
+            )
+        ]
+    )
+    session.commit()
+    assert client.get(url + "/" + contact_id).json()["conversation_id"] == str(latest)

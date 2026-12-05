@@ -531,6 +531,15 @@ function mountConfiguration() {
   }));
 }
 
+// Lets other portal modules (CRM) jump to one conversation in the inbox.
+window.LuriPortal = {
+  openConversation(id) {
+    state.view = "conversations";
+    document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === state.view));
+    void renderView(id);
+  },
+};
+
 let renderGeneration = 0;
 async function renderView(initialConversation = null) {
   const ticket = ++renderGeneration;

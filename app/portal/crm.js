@@ -68,6 +68,7 @@ window.LuriCRM = (() => {
     const localDate=item?.next_follow_up_at ? new Date(new Date(item.next_follow_up_at).getTime()-new Date(item.next_follow_up_at).getTimezoneOffset()*60000).toISOString().slice(0,16) : '';
     dialog.innerHTML=`<div class="modal-heading"><div><p class="eyebrow">${id?'FICHA DEL CONTACTO':'CRECE TU CARTERA'}</p><h3 id="crm-title">${id?esc(item.display_name || 'Contacto'):'Nuevo contacto'}</h3></div><button type="button" class="icon-button" id="crm-close" aria-label="Cerrar ficha">×</button></div>
       <p class="muted">${id?'Consulta y organiza la relación con este contacto.':'Empieza con su nombre y WhatsApp. Podrás completar la ficha después.'}</p>
+      ${item?.conversation_id ? '<p><button type="button" class="secondary-button" id="crm-open-conversation">Ver conversación →</button></p>' : ''}
       ${item?.lead_stage ? `<section class="panel lead-insight"><h4>Lo que Luri averiguó · ${esc(pipeline[item.lead_stage])}</h4><p class="muted">${esc(item.lead_reason)}${item.lead_handed_off ? ' Ya fue derivado a tu equipo.' : ''}</p>${item.lead_needs.length ? `<dl>${item.lead_needs.map(n=>`<dt>${esc(n.label)}</dt><dd>${esc(n.value)}</dd>`).join('')}</dl>` : (sensitive ? '' : '<p class="muted">Tu rol no permite ver lo que dijo el contacto.</p>')}${item.lead_missing.length ? `<p><strong>Falta preguntar:</strong> ${esc(item.lead_missing.join(', '))}</p>` : ''}${item.classification !== 'lead' ? '<p class="muted">Tu clasificación manual manda sobre la etapa de Luri.</p>' : ''}</section>` : ''}
       ${item?.lead_suggestion && editable ? `<section class="panel crm-suggestion-panel"><p><strong>Luri sugiere: ${esc(pipeline[item.lead_suggestion])}</strong></p><p class="muted">${esc(item.lead_suggestion_reason)} Confírmalo solo si es correcto.</p><button type="button" class="primary-button compact-button" id="crm-accept-suggestion">Confirmar ${esc(pipeline[item.lead_suggestion])}</button></section>` : ''}
       <form id="crm-edit"><fieldset ${!editable?'disabled':''}><div class="form-grid">
@@ -98,6 +99,7 @@ window.LuriCRM = (() => {
       }catch(error){modal.querySelector('#crm-error').textContent=error.message;}
       finally{setBusy(false);}
     };
+    modal.querySelector('#crm-open-conversation')?.addEventListener('click',()=>window.LuriPortal.openConversation(item.conversation_id));
     modal.querySelector('#crm-accept-suggestion')?.addEventListener('click',()=>{
       const form=modal.querySelector('#crm-edit');
       form.elements.classification.value=item.lead_suggestion;

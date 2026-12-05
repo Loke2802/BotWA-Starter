@@ -19,3 +19,5 @@ def test_portal_shell_and_assets_are_served() -> None:
     assert "startWorkspace" in script.text
     assert conversations.status_code == 200
     assert "/portal/assets/conversations.js" in page.text
+    assert "/portal/assets/catalog.js" in page.text
+    assert "LuriCatalog" in client.get("/portal/assets/catalog.js").text

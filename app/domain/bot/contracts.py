@@ -91,6 +91,32 @@ class BotAIModelUpdate(BaseModel):
     expected_model: AIModel | None
 
 
+def ai_messages_snapshot(ai: dict[str, object]) -> dict[str, object]:
+    """What the portal form shows; the portal sends it back as `expected`."""
+    needs = ai.get("needs")
+    return {
+        "opening_reply": ai.get("opening_reply"),
+        "follow_up_replies": ai.get("follow_up_replies") or [],
+        "required_needs": sorted(
+            str(n.get("key"))
+            for n in (needs if isinstance(needs, list) else [])
+            if isinstance(n, dict) and n.get("required")
+        ),
+    }
+
+
+class BotAIMessagesUpdate(BaseModel):
+    """Owner-editable fixed messages and required questions; the rest stays."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    opening_reply: str | None = Field(default=None, max_length=1000)
+    follow_up_replies: list[str] = Field(default_factory=list, max_length=2)
+    required_needs: list[str] = Field(default_factory=list, max_length=20)
+    # Optimistic check: the values the form was opened with.
+    expected: dict[str, object]
+
+
 class AISettingsValidation(BaseModel):
     @field_validator("settings", check_fields=False)
     @classmethod

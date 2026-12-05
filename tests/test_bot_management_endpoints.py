@@ -349,6 +349,77 @@ def test_update_ai_model_is_scoped_and_preserves_settings(runtime: Runtime) -> N
     )
 
 
+def test_update_ai_messages_scoped_validated_and_optimistic(runtime: Runtime) -> None:
+    client = runtime.client
+    org_a = create_organization(client, "acme")
+    org_b = create_organization(client, "beta")
+    create_user(client, org_a, "owner-a@example.com")
+    create_user(client, org_b, "owner-b@example.com")
+    token_a = login(client, "owner-a@example.com")
+    token_b = login(client, "owner-b@example.com")
+    need = {"question": "¿Qué?", "attribute": "s", "comparison": "contains"}
+    ai = {
+        "enabled": True,
+        "daily_jobs": 23,
+        "whatsapp_ads_only": True,
+        "needs": [{**need, "key": "servicio"}, {**need, "key": "dia"}],
+    }
+    bot = create_bot(client, token_a, {"settings": {"generative_ai": ai, "other": 7}})
+    path = f"/bots/{bot['id']}/ai-messages"
+    empty: dict[str, object] = {
+        "opening_reply": None,
+        "follow_up_replies": [],
+        "required_needs": [],
+    }
+    request = {
+        "opening_reply": " ¿Qué servicio te gustaría reservar? ",
+        "follow_up_replies": ["¿Seguimos con tu cita?", "  "],
+        "required_needs": ["servicio"],
+        "expected": empty,
+    }
+
+    assert (
+        client.patch(path, json=request, headers=auth_header(token_b)).status_code
+        == 403
+    )
+    changed = client.patch(path, json=request, headers=auth_header(token_a))
+    assert changed.status_code == 200, changed.text
+    saved = changed.json()["bot"]["settings"]
+    assert saved["other"] == 7
+    assert saved["generative_ai"]["daily_jobs"] == 23
+    assert (
+        saved["generative_ai"]["opening_reply"] == "¿Qué servicio te gustaría reservar?"
+    )
+    assert saved["generative_ai"]["follow_up_replies"] == ["¿Seguimos con tu cita?"]
+    assert [n["required"] for n in saved["generative_ai"]["needs"]] == [True, False]
+    # The form was opened before this change: reject instead of overwriting.
+    assert (
+        client.patch(path, json=request, headers=auth_header(token_a)).status_code
+        == 409
+    )
+
+    current = {
+        "opening_reply": "¿Qué servicio te gustaría reservar?",
+        "follow_up_replies": ["¿Seguimos con tu cita?"],
+        "required_needs": ["servicio"],
+    }
+    for invalid in (
+        {"opening_reply": None, "follow_up_replies": ["Hola"]},
+        {"required_needs": ["no_existe"]},
+        {"opening_reply": "x" * 1001},
+    ):
+        response = client.patch(
+            path,
+            json={**request, **invalid, "expected": current},
+            headers=auth_header(token_a),
+        )
+        assert response.status_code == 422, invalid
+    cleared = client.patch(
+        path, json={**empty, "expected": current}, headers=auth_header(token_a)
+    )
+    assert "opening_reply" not in cleared.json()["bot"]["settings"]["generative_ai"]
+
+
 def test_update_rejects_organization_id_change(runtime: Runtime) -> None:
     client = runtime.client
     org = create_organization(client, "acme")

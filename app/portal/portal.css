@@ -200,3 +200,5 @@ button:focus-visible,textarea:focus-visible { outline:3px solid #14b8a6; outline
   .conversation-filters .primary-button,.conversation-filters .secondary-button { width:100%; }
   .conversation-channel-badge { max-width:100%; }
 }
+.catalog-table { width:100%; border-collapse:collapse; margin:10px 0; font-size:13px; }
+.catalog-table th, .catalog-table td { border-bottom:1px solid #e3e6ee; padding:6px 8px; text-align:left; }

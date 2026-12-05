@@ -63,6 +63,8 @@ class CustomerDetail(CustomerItem):
     notes: str | None
     can_edit: bool
     can_read_sensitive: bool
+    # Latest conversation, only for roles that can open the inbox.
+    conversation_id: UUID | None = None
     lead_needs: list[LeadNeed] = Field(default_factory=list)
     lead_missing: list[str] = Field(default_factory=list)
 

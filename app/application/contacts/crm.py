@@ -17,6 +17,7 @@ from app.domain.contacts.crm_contracts import (
 )
 from app.domain.user.contracts import User
 from app.infrastructure.models.contact import ContactModel
+from app.infrastructure.models.conversation import ConversationModel
 from app.infrastructure.models.customer_profile import CustomerProfileModel
 from app.infrastructure.models.user import UserModel
 from app.infrastructure.repositories.audit_repository import SqlAlchemyAuditRepository
@@ -260,6 +261,19 @@ class CrmService:
             ),
             can_edit=has_permission(actor, "contacts.update"),
             can_read_sensitive=sensitive,
+            conversation_id=(
+                self.session.scalar(
+                    select(ConversationModel.id)
+                    .where(
+                        ConversationModel.organization_id == org,
+                        ConversationModel.contact_id == c.id,
+                    )
+                    .order_by(ConversationModel.last_message_at.desc().nulls_last())
+                    .limit(1)
+                )
+                if has_permission(actor, "conversation.read")
+                else None
+            ),
         )
 
     def _validate_assignee(self, org: UUID, user_id: UUID | None) -> None:

@@ -32,6 +32,7 @@ from app.application.bots.service import (
     BotOrganizationInactiveError,
     BotOrganizationNotFoundError,
     BotService,
+    BotValidationError,
 )
 from app.application.business_configuration.service import (
     BusinessConfigurationBotNotFoundError,
@@ -62,6 +63,7 @@ from app.domain.access.contracts import (
     RoleListResponse,
 )
 from app.domain.bot.contracts import (
+    BotAIMessagesUpdate,
     BotAIModelUpdate,
     BotCreate,
     BotListResponse,
@@ -101,6 +103,11 @@ bootstrap_router = APIRouter()
 
 
 def _raise_bot_error(exc: ValueError) -> None:
+    if isinstance(exc, BotValidationError):
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
     if isinstance(exc, BotConflictError):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -619,6 +626,24 @@ def update_bot_ai_model(
 ) -> BotResponse:
     try:
         bot = service.update_ai_model(bot_id, request, actor)
+    except ValueError as exc:
+        _raise_bot_error(exc)
+    return BotResponse(bot=bot)
+
+
+@router.patch(
+    "/bots/{bot_id}/ai-messages",
+    response_model=BotResponse,
+    tags=["bots"],
+)
+def update_bot_ai_messages(
+    bot_id: UUID,
+    request: BotAIMessagesUpdate,
+    service: Annotated[BotService, Depends(get_bot_service)],
+    actor: Annotated[User, Depends(require_permission("bots.update"))],
+) -> BotResponse:
+    try:
+        bot = service.update_ai_messages(bot_id, request, actor)
     except ValueError as exc:
         _raise_bot_error(exc)
     return BotResponse(bot=bot)

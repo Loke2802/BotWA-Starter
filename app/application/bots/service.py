@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -9,7 +10,14 @@ from app.application.plans.service import PlanEnforcementService
 from app.domain.access.contracts import Permission
 from app.domain.audit.contracts import ChangedFieldsMetadata, StatusTransitionMetadata
 from app.domain.audit.ports import AuditWriter
-from app.domain.bot.contracts import Bot, BotAIModelUpdate, BotCreate, BotUpdate
+from app.domain.bot.contracts import (
+    Bot,
+    BotAIMessagesUpdate,
+    BotAIModelUpdate,
+    BotCreate,
+    BotUpdate,
+    ai_messages_snapshot,
+)
 from app.domain.user.contracts import User
 from app.infrastructure.models.bot import BotModel
 from app.infrastructure.repositories.bot_repository import BotRepository
@@ -25,6 +33,10 @@ from app.security.authorization import (
 
 
 class BotNotFoundError(ValueError):
+    pass
+
+
+class BotValidationError(ValueError):
     pass
 
 
@@ -243,6 +255,60 @@ class BotService:
             return self._to_domain(model)
         settings["generative_ai"] = {**ai, "model": request.model}
         return self.update(bot_id, BotUpdate(settings=settings), actor=actor)
+
+    def update_ai_messages(
+        self, bot_id: UUID, request: BotAIMessagesUpdate, actor: User
+    ) -> Bot:
+        model = self._get_visible_model(bot_id, actor, "bots.update")
+        self._session.refresh(model, with_for_update=True)
+        settings = dict(model.settings or {})
+        ai = settings.get("generative_ai", {})
+        if not isinstance(ai, dict):
+            raise BotConflictError("La configuración de IA requiere revisión.")
+        if ai_messages_snapshot(ai) != request.expected:
+            raise BotConflictError(
+                "Otra persona cambió estos mensajes. Actualiza la página."
+            )
+        needs = [n for n in ai.get("needs", []) if isinstance(n, dict)]
+        unknown = set(request.required_needs) - {n.get("key") for n in needs}
+        if unknown:
+            raise BotValidationError(
+                "Hay preguntas que ya no existen. Actualiza la página."
+            )
+        opening = (request.opening_reply or "").strip() or None
+        follow_ups = [
+            text.strip() for text in request.follow_up_replies if text.strip()
+        ]
+        if follow_ups and not opening:
+            raise BotValidationError(
+                "Para enviar seguimientos primero escribe el mensaje de bienvenida."
+            )
+        if follow_ups and not ai.get("whatsapp_ads_only"):
+            raise BotValidationError(
+                "Los seguimientos solo se envían a quienes llegan desde anuncios; "
+                "activa esa opción antes de configurarlos."
+            )
+        updated = {
+            **ai,
+            "needs": [
+                {**n, "required": n.get("key") in request.required_needs} for n in needs
+            ],
+        }
+        updated.pop("opening_reply", None)
+        updated.pop("follow_up_replies", None)
+        if opening:
+            updated["opening_reply"] = opening
+        if follow_ups:
+            updated["follow_up_replies"] = follow_ups
+        if updated == ai:
+            return self._to_domain(model)
+        settings["generative_ai"] = updated
+        try:
+            return self.update(bot_id, BotUpdate(settings=settings), actor=actor)
+        except ValidationError as exc:
+            raise BotValidationError(
+                "Revisa los mensajes: cada uno debe tener entre 1 y 1000 caracteres."
+            ) from exc
 
     def activate(self, bot_id: UUID, actor: User) -> Bot:
         model = self._get_visible_model(bot_id, actor, "bots.activate")

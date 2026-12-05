@@ -311,6 +311,28 @@ async function renderConfiguration(organizationId) {
   const profileDetails = profile ? '<p class="field-hint">' + escapeHtml(profile.timezone) + ' · ' +
     (profile.services?.length ?? 0) + ' servicios · ' + (profile.payment_methods?.length ?? 0) + ' métodos de pago</p>' : "";
 
+  // Mirrors ai_messages_snapshot on the server: sent back as the optimistic check.
+  const aiNeeds = Array.isArray(ai.needs) ? ai.needs : [];
+  const messagesSnapshot = {
+    opening_reply: ai.opening_reply ?? null,
+    follow_up_replies: ai.follow_up_replies || [],
+    required_needs: aiNeeds.filter((n) => n.required).map((n) => String(n.key)).sort(),
+  };
+  const followUps = messagesSnapshot.follow_up_replies;
+  const canEditMessages = permissions.includes("bots.update");
+  const messagesMarkup = '<section class="panel ai-panel" aria-label="Mensajes fijos y calificación"><h4>Mensajes fijos y calificación</h4>' +
+    '<form id="ai-messages-form" data-expected="' + escapeHtml(JSON.stringify(messagesSnapshot)) + '"><fieldset' + (canEditMessages ? "" : " disabled") + '>' +
+    '<label>Bienvenida (primer mensaje, sin IA)<textarea name="opening_reply" maxlength="1000" rows="3" placeholder="Ej. ¿Qué servicio te gustaría reservar?">' + escapeHtml(messagesSnapshot.opening_reply || "") + '</textarea></label>' +
+    '<p class="field-hint">Vacío = la IA responde desde el primer mensaje.' + (ai.whatsapp_ads_only ? '' : ' Los seguimientos solo funcionan con "solo anuncios" activo en este asistente.') + '</p>' +
+    '<label>Seguimiento si no responde (a las 4 h)<textarea name="follow_up_1" maxlength="1000" rows="2">' + escapeHtml(followUps[0] || "") + '</textarea></label>' +
+    '<label>Segundo seguimiento (a las 12 h)<textarea name="follow_up_2" maxlength="1000" rows="2">' + escapeHtml(followUps[1] || "") + '</textarea></label>' +
+    '<p class="field-hint">Se envían entre 08:00 y 21:00 y se cancelan si el cliente responde o atiende tu equipo.</p>' +
+    (aiNeeds.length ? '<p><strong>Preguntas obligatorias para "Calificado"</strong></p>' + aiNeeds.map((n) =>
+      '<label class="crm-check"><input type="checkbox" name="required_needs" value="' + escapeHtml(n.key) + '"' + (n.required ? " checked" : "") + "> " +
+      escapeHtml(n.question || n.key) + "</label>").join("") +
+      '<p class="field-hint">Un cliente pasa a Calificado al responder todas las obligatorias y al menos la mitad de las preguntas.</p>' : "") +
+    '</fieldset><p class="form-error" role="alert"></p>' + (canEditMessages ? '<button class="primary-button compact-button">Guardar mensajes</button>' : "") + '</form></section>';
+
   const knowledgeItems = (sources.items || []).map((item) => {
     const publish = item.status === "draft" && permissions.includes("knowledge.publish")
       ? '<button type="button" class="secondary-button" data-ai-publish="' + escapeHtml(item.id) + '">Publicar fuente</button>' : "";
@@ -336,16 +358,23 @@ async function renderConfiguration(organizationId) {
     '<label>Información para el asistente<textarea name="content" required maxlength="800" rows="5" placeholder="Incluye los datos y condiciones aprobados."></textarea></label>' +
     '<p class="form-error" role="alert"></p><button class="primary-button compact-button">Guardar borrador</button></form></details>' : "";
 
+  const catalogImport = canAdd ? '<details class="ai-source-create" id="catalog-import"><summary>Cargar catálogo (Excel o CSV)</summary>' +
+    '<p class="field-hint">Copia la tabla de Excel o Google Sheets con sus encabezados y pégala aquí. Columnas: <strong>Servicio</strong> (obligatoria), Descripción, Precio, Duración y Palabras clave (cómo lo piden tus clientes).</p>' +
+    '<label>Filas del catálogo<textarea name="catalog" rows="6" placeholder="Servicio&#9;Precio&#9;Duración"></textarea></label>' +
+    '<label>O sube un archivo CSV<input type="file" name="catalog_file" accept=".csv,text/csv"></label>' +
+    '<button type="button" class="secondary-button" data-catalog="preview">Ver vista previa</button>' +
+    '<div id="catalog-preview"></div><p class="form-error" role="alert" id="catalog-error"></p></details>' : "";
+
   return heading + '<div id="ai-settings" class="ai-settings" data-org="' + escapeHtml(organizationId) + '" data-bot="' + escapeHtml(bot.id) +
     '" data-model="' + escapeHtml(selectedModel) + '">' + picker +
     '<div class="ai-settings-grid"><section class="panel ai-panel" aria-label="Modelo"><h4>Modelo de IA</h4>' +
     '<p class="field-hint">' + (ai.enabled ? "IA habilitada en este asistente." : "IA desactivada en este asistente.") +
     '</p>' + model + '</section><section class="panel ai-panel" aria-label="Perfil"><h4>Perfil del negocio</h4>' + profileDetails + profileMarkup +
-    '</section></div><section class="panel ai-panel" aria-label="Conocimiento"><h4>Fuentes de conocimiento</h4>' +
+    '</section></div>' + messagesMarkup + '<section class="panel ai-panel" aria-label="Conocimiento"><h4>Fuentes de conocimiento</h4>' +
     '<p class="field-hint">Las fuentes publicadas pueden usarse en las respuestas del asistente.</p>' +
     '<p class="form-error" id="ai-publish-error" role="alert"></p>' +
     (sources.error ? '<p class="empty">Las fuentes no están disponibles.</p>' : knowledgeItems || '<p class="empty">Aún no hay fuentes en este asistente.</p>') +
-    pagination + create + '</section></div>';
+    pagination + create + catalogImport + '</section></div>';
 }
 
 function mountConfiguration() {
@@ -393,6 +422,13 @@ function mountConfiguration() {
     description: data.get("description").trim(),
     service_instructions: data.get("service_instructions").trim(),
   }), "Perfil guardado.");
+  const messagesForm = root.querySelector("#ai-messages-form");
+  bind(messagesForm, (data) => write(botPath + "/ai-messages", "PATCH", {
+    opening_reply: data.get("opening_reply").trim() || null,
+    follow_up_replies: [data.get("follow_up_1"), data.get("follow_up_2")].map((t) => t.trim()).filter(Boolean),
+    required_needs: data.getAll("required_needs"),
+    expected: JSON.parse(messagesForm.dataset.expected),
+  }), "Mensajes guardados.");
   const sourceFields = (data) => ({
     title: data.get("title").trim(),
     content: data.get("content").trim(),
@@ -402,6 +438,43 @@ function mountConfiguration() {
     const path = sourcesPath + "/" + encodeURIComponent(form.dataset.aiSourceId);
     bind(form, (data) => write(path, "PATCH", sourceFields(data)), "Fuente actualizada.");
   });
+  const catalog = root.querySelector("#catalog-import");
+  if (catalog) {
+    const area = catalog.querySelector("textarea");
+    const preview = catalog.querySelector("#catalog-preview");
+    const error = catalog.querySelector("#catalog-error");
+    let parsed = {rows: [], errors: []};
+    catalog.querySelector("input[type=file]").addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (file) area.value = await file.text();
+    });
+    catalog.querySelector('[data-catalog="preview"]').addEventListener("click", () => {
+      parsed = window.LuriCatalog.parse(area.value);
+      error.textContent = parsed.errors.join(" ");
+      preview.innerHTML = parsed.rows.length ? '<table class="catalog-table"><thead><tr><th>Servicio</th><th>Precio</th><th>Duración</th><th>Palabras clave</th></tr></thead><tbody>' +
+        parsed.rows.map((r) => "<tr><td>" + escapeHtml(r.name) + "</td><td>" + escapeHtml(r.price) + "</td><td>" + escapeHtml(r.duration) + "</td><td>" + escapeHtml(r.keywords) + "</td></tr>").join("") +
+        '</tbody></table>' + (permissions.includes("knowledge.publish") ? '<label class="crm-check"><input type="checkbox" id="catalog-publish" checked> Publicar al crear (la IA podrá usarlos de inmediato)</label>' : '<p class="field-hint">Se crearán como borradores para que alguien con permiso los publique.</p>') +
+        '<button type="button" class="primary-button compact-button" data-catalog="create">Crear ' + parsed.rows.length + ' servicios</button>' : "";
+      preview.querySelector('[data-catalog="create"]')?.addEventListener("click", (event) => {
+        const publish = Boolean(preview.querySelector("#catalog-publish")?.checked);
+        void save(event.currentTarget, error, async () => {
+          // Skip titles that already exist so a repeated paste does not duplicate.
+          const existing = new Set();
+          for (let page = 1; ; page++) {
+            const result = await api(sourcesPath + "?page=" + page + "&page_size=100");
+            (result.items || []).forEach((item) => existing.add(item.title.trim().toLowerCase()));
+            if ((result.items || []).length < 100) break;
+          }
+          for (const row of parsed.rows) {
+            if (existing.has(row.name.trim().toLowerCase())) continue;
+            const created = await write(sourcesPath, "POST", window.LuriCatalog.toEntry(row));
+            const id = created.knowledge_entry?.id;
+            if (publish && id) await api(sourcesPath + "/" + encodeURIComponent(id) + "/publish", { method: "POST" });
+          }
+        }, publish ? "Catálogo cargado y publicado." : "Catálogo cargado como borrador.");
+      });
+    });
+  }
   root.querySelectorAll("[data-ai-publish]").forEach((button) => button.addEventListener("click", () => {
     const path = sourcesPath + "/" + encodeURIComponent(button.dataset.aiPublish) + "/publish";
     void save(button, root.querySelector("#ai-publish-error"), () => api(path, { method: "POST" }), "Fuente publicada.");

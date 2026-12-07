@@ -17,7 +17,12 @@ IntegrationStatus = Literal["draft", "active", "inactive", "archived"]
 IntegrationHealthStatus = Literal[
     "unknown", "healthy", "degraded", "unreachable", "auth_error"
 ]
-IntegrationCapability = Literal["calendar.metadata.read", "calendar.availability.read"]
+IntegrationCapability = Literal[
+    "calendar.metadata.read",
+    "calendar.availability.read",
+    "calendar.events.write",
+]
+CALENDAR_EVENTS_WRITE: IntegrationCapability = "calendar.events.write"
 SafeIntegrationErrorCode = Literal[
     "INTEGRATION_AUTH_REQUIRED",
     "INTEGRATION_AUTH_FAILED",
@@ -32,8 +37,20 @@ SafeIntegrationErrorCode = Literal[
 ]
 
 GOOGLE_CALENDAR_CAPABILITIES: frozenset[str] = frozenset(
-    {"calendar.metadata.read", "calendar.availability.read"}
+    {"calendar.metadata.read", "calendar.availability.read", "calendar.events.write"}
 )
+
+
+def validate_write_contract(
+    capabilities: list[IntegrationCapability] | list[str],
+    configuration: "GoogleCalendarConfiguration",
+) -> None:
+    """PRD-025: event writes need both the capability and read_only=false."""
+    wants_write = CALENDAR_EVENTS_WRITE in capabilities
+    if wants_write and configuration.read_only:
+        raise ValueError("calendar.events.write requires read_only=false")
+    if not wants_write and not configuration.read_only:
+        raise ValueError("read_only=false requires calendar.events.write")
 
 
 class GoogleCalendarConfiguration(BaseModel):
@@ -41,7 +58,7 @@ class GoogleCalendarConfiguration(BaseModel):
 
     calendar_id: str | None = Field(default=None, min_length=1, max_length=500)
     timezone: str | None = Field(default=None, min_length=1, max_length=100)
-    read_only: Literal[True] = True
+    read_only: bool = True
 
 
 class IntegrationConnectionCreate(BaseModel):
@@ -65,6 +82,7 @@ class IntegrationConnectionCreate(BaseModel):
             raise ValueError("capabilities must not contain duplicates")
         if not set(self.capabilities).issubset(GOOGLE_CALENDAR_CAPABILITIES):
             raise ValueError("capability is not allowed for provider")
+        validate_write_contract(self.capabilities, self.configuration)
         return self
 
 
@@ -214,4 +232,26 @@ class AvailabilityRequest(BaseModel):
             raise ValueError("availability start must precede end")
         if any(not calendar_id.strip() for calendar_id in self.calendar_ids):
             raise ValueError("calendar ids cannot be empty")
+        return self
+
+
+class CalendarEventDraft(BaseModel):
+    """A single event Luri writes on the business calendar (PRD-025)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    event_id: str = Field(pattern=r"^[a-v0-9]{5,1024}$")
+    summary: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    start: datetime
+    end: datetime
+    timezone: str = Field(min_length=1, max_length=100)
+    appointment_id: UUID
+
+    @model_validator(mode="after")
+    def valid_window(self) -> "CalendarEventDraft":
+        if self.start.tzinfo is None or self.end.tzinfo is None:
+            raise ValueError("event datetimes must be timezone-aware")
+        if self.start >= self.end:
+            raise ValueError("event start must precede end")
         return self

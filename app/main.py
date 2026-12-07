@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.analytics_routes import router as analytics_router
+from app.api.appointment_routes import router as appointment_router
 from app.api.audit_routes import router as audit_router
 from app.api.automation_management_routes import router as automation_management_router
 from app.api.billing_routes import router as billing_router
@@ -176,6 +177,7 @@ def create_app() -> FastAPI:
     app.include_router(dashboard_router)
     app.include_router(human_handoff_router)
     app.include_router(automation_management_router)
+    app.include_router(appointment_router)
     app.include_router(business_calendar_router)
     app.include_router(integration_management_router)
     app.include_router(integration_oauth_router)

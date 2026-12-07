@@ -219,3 +219,7 @@ No se implementan CRM/ERP reales, Outlook, Sheets, Gmail, Zapier, Make, n8n, MCP
 webhooks genericos, arbitrary HTTP/code, event sync, calendar writes, booking,
 marketplace, polling, Redis, Celery, circuit breaker ni PRD-014. No se modifica
 ninguna responsabilidad del Core Automation Engine.
+
+> Nota 2026-12-07: `docs/PRD-025-appointments-reminders.md` agrega la capability
+> `calendar.events.write` para que Luri cree y cancele citas en Google Calendar.
+> Las exclusiones de arriba siguen vigentes para todo lo demás.

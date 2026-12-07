@@ -1328,9 +1328,48 @@ class BusinessCalendarService:
         calendar_id = calendar.id
         started = perf_counter()
         instant = evaluated_at.astimezone(UTC)
+        rules, override_rows = self._load_rules(
+            organization_id, calendar, instant, instant + timedelta(days=8)
+        )
+        result = self.resolver.resolve(
+            ResolutionCalendar(calendar.id, calendar.timezone, calendar.version),
+            rules,
+            instant,
+        )
+        latency_ms = max(0, int((perf_counter() - started) * 1000))
+        self.metrics.record_resolution(result.state, latency_ms)
+        self.metrics.set_active_overrides(
+            sum(
+                1
+                for item in override_rows
+                if item.revoked_at is None
+                and _aware(item.starts_at) <= instant
+                and (item.ends_at is None or instant < _aware(item.ends_at))
+            )
+        )
+        self.logger.info(
+            "business_calendar_resolved",
+            organization_id=str(organization_id),
+            calendar_id=str(calendar_id),
+            state=result.state,
+            winning_rule_type=result.winning_rule_type,
+            calendar_version=result.calendar_version,
+            latency_ms=latency_ms,
+            correlation_id=str(correlation_id or uuid4()),
+        )
+        return result
+
+    def _load_rules(
+        self,
+        organization_id: UUID,
+        calendar: BusinessCalendarModel,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> tuple[ResolutionRules, list[BusinessCalendarOverrideModel]]:
+        calendar_id = calendar.id
         zone = zone_info(calendar.timezone)
-        local_date = instant.astimezone(zone).date()
-        date_to = local_date + timedelta(days=8)
+        local_date = window_start.astimezone(zone).date()
+        date_to = window_end.astimezone(zone).date()
         weekly_rows = self.repository.weekly_intervals(organization_id, calendar_id)
         exception_rows, _ = self.repository.date_exceptions(
             organization_id,
@@ -1351,8 +1390,8 @@ class BusinessCalendarService:
         override_rows, _ = self.repository.overrides(
             organization_id,
             calendar_id,
-            starts_before=instant + timedelta(days=8),
-            ends_after=instant,
+            starts_before=window_end,
+            ends_after=window_start,
             offset=0,
             limit=1000,
         )
@@ -1404,33 +1443,32 @@ class BusinessCalendarService:
                 for item in override_rows
             ),
         )
-        result = self.resolver.resolve(
-            ResolutionCalendar(calendar.id, calendar.timezone, calendar.version),
-            rules,
-            instant,
+        return rules, list(override_rows)
+
+    def applicable_open_intervals(
+        self,
+        organization_id: UUID,
+        bot_id: UUID,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> tuple[str, list[tuple[datetime, datetime]]] | None:
+        """PRD-025: the business timezone and UTC intervals in which it is open.
+
+        Returns None when the bot has no active applicable calendar. Resolution
+        is evaluated per minute with the same rules as `resolve`.
+        """
+        if window_start.tzinfo is None or window_end.tzinfo is None:
+            raise ScheduleValidationError("window must be timezone-aware")
+        self._validate_bot(organization_id, bot_id)
+        calendar = self.repository.active_applicable_calendar(organization_id, bot_id)
+        if calendar is None:
+            return None
+        start = window_start.astimezone(UTC).replace(second=0, microsecond=0)
+        end = window_end.astimezone(UTC)
+        rules, _ = self._load_rules(organization_id, calendar, start, end)
+        return calendar.timezone, self.resolver.open_intervals(
+            rules, zone_info(calendar.timezone), start, end
         )
-        latency_ms = max(0, int((perf_counter() - started) * 1000))
-        self.metrics.record_resolution(result.state, latency_ms)
-        self.metrics.set_active_overrides(
-            sum(
-                1
-                for item in override_rows
-                if item.revoked_at is None
-                and _aware(item.starts_at) <= instant
-                and (item.ends_at is None or instant < _aware(item.ends_at))
-            )
-        )
-        self.logger.info(
-            "business_calendar_resolved",
-            organization_id=str(organization_id),
-            calendar_id=str(calendar_id),
-            state=result.state,
-            winning_rule_type=result.winning_rule_type,
-            calendar_version=result.calendar_version,
-            latency_ms=latency_ms,
-            correlation_id=str(correlation_id or uuid4()),
-        )
-        return result
 
     def audit_history(
         self,

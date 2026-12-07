@@ -25,6 +25,8 @@ _PROVIDER_OPERATIONS = frozenset(
         "refresh_token",
         "calendar_list",
         "free_busy",
+        "event_insert",
+        "event_delete",
         "health_check",
         "create_checkout",
         "plan_change",

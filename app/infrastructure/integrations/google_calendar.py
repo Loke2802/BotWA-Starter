@@ -9,12 +9,14 @@ from app.application.integration_management.providers import (
     IntegrationProviderAuthError,
     IntegrationProviderResponseError,
     IntegrationProviderUnreachableError,
+    IntegrationProviderWriteNotGrantedError,
     OAuthTokenResult,
 )
 from app.domain.integration_management.contracts import (
     AvailabilityRequest,
     BusyInterval,
     CalendarAvailability,
+    CalendarEventDraft,
     CalendarMetadata,
 )
 from app.observability.metrics import ProviderObservation
@@ -23,6 +25,8 @@ GOOGLE_CALENDAR_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
     "https://www.googleapis.com/auth/calendar.events.freebusy",
 )
+# PRD-025: create/delete events only on calendars the connected account owns.
+GOOGLE_CALENDAR_WRITE_SCOPE = "https://www.googleapis.com/auth/calendar.events.owned"
 
 
 class GoogleCalendarAdapter:
@@ -52,14 +56,17 @@ class GoogleCalendarAdapter:
                 "google oauth server configuration is unavailable"
             )
 
-    def build_authorization_url(self, state: str) -> str:
+    def build_authorization_url(self, state: str, *, write_access: bool = False) -> str:
         self._require_server_configuration()
+        scopes = GOOGLE_CALENDAR_SCOPES + (
+            (GOOGLE_CALENDAR_WRITE_SCOPE,) if write_access else ()
+        )
         query = urlencode(
             {
                 "client_id": self._client_id,
                 "redirect_uri": self._redirect_uri,
                 "response_type": "code",
-                "scope": " ".join(GOOGLE_CALENDAR_SCOPES),
+                "scope": " ".join(scopes),
                 "access_type": "offline",
                 "include_granted_scopes": "true",
                 "prompt": "consent",
@@ -92,6 +99,7 @@ class GoogleCalendarAdapter:
         return OAuthTokenResult(
             access_token=access_token,
             refresh_token=refresh_value,
+            granted_scopes=self._granted_scopes(payload),
         )
 
     def _refresh_access_token(self, refresh_token: str) -> OAuthTokenResult:
@@ -117,6 +125,74 @@ class GoogleCalendarAdapter:
         return OAuthTokenResult(
             access_token=access_token,
             refresh_token=refresh_value,
+            granted_scopes=self._granted_scopes(payload),
+        )
+
+    @staticmethod
+    def _granted_scopes(payload: Mapping[str, object]) -> frozenset[str] | None:
+        raw = payload.get("scope")
+        if not isinstance(raw, str):
+            return None
+        return frozenset(raw.split())
+
+    def _write_access_token(self, refresh_token: str) -> str:
+        tokens = self._refresh_access_token(refresh_token)
+        if (
+            tokens.granted_scopes is None
+            or GOOGLE_CALENDAR_WRITE_SCOPE not in tokens.granted_scopes
+        ):
+            raise IntegrationProviderWriteNotGrantedError(
+                "calendar event access was not granted"
+            )
+        return tokens.access_token
+
+    def create_event(
+        self, refresh_token: str, calendar_id: str, event: CalendarEventDraft
+    ) -> str:
+        """Insert with a client-chosen id so a retried booking cannot duplicate."""
+        access_token = self._write_access_token(refresh_token)
+        encoded_calendar_id = quote(calendar_id, safe="")
+        body: dict[str, object] = {
+            "id": event.event_id,
+            "summary": event.summary,
+            "description": event.description,
+            "start": {
+                "dateTime": event.start.isoformat(),
+                "timeZone": event.timezone,
+            },
+            "end": {"dateTime": event.end.isoformat(), "timeZone": event.timezone},
+            "extendedProperties": {
+                "private": {"luri_appointment_id": str(event.appointment_id)}
+            },
+        }
+        status_code, payload = self._request(
+            "POST",
+            f"{self.calendar_api_base}/calendars/{encoded_calendar_id}/events",
+            operation="event_insert",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"sendUpdates": "none"},
+            json=body,
+            tolerated_statuses=frozenset({409}),
+        )
+        if status_code == 409:
+            return event.event_id
+        if payload is None or payload.get("id") != event.event_id:
+            raise IntegrationProviderResponseError("invalid event response")
+        return event.event_id
+
+    def cancel_event(self, refresh_token: str, calendar_id: str, event_id: str) -> None:
+        access_token = self._write_access_token(refresh_token)
+        encoded_calendar_id = quote(calendar_id, safe="")
+        encoded_event_id = quote(event_id, safe="")
+        self._request(
+            "DELETE",
+            f"{self.calendar_api_base}/calendars/{encoded_calendar_id}"
+            f"/events/{encoded_event_id}",
+            operation="event_delete",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"sendUpdates": "none"},
+            tolerated_statuses=frozenset({404, 410}),
+            empty_body=True,
         )
 
     def get_health(self, refresh_token: str) -> str | None:
@@ -284,6 +360,34 @@ class GoogleCalendarAdapter:
         json: Mapping[str, object] | None = None,
         auth_failure: bool = False,
     ) -> dict[str, object]:
+        _, payload = self._request(
+            method,
+            url,
+            operation=operation,
+            headers=headers,
+            params=params,
+            data=data,
+            json=json,
+            auth_failure=auth_failure,
+        )
+        if payload is None:
+            raise IntegrationProviderResponseError("invalid provider response")
+        return payload
+
+    def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        operation: str,
+        headers: Mapping[str, str] | None = None,
+        params: Mapping[str, str] | None = None,
+        data: Mapping[str, str] | None = None,
+        json: Mapping[str, object] | None = None,
+        auth_failure: bool = False,
+        tolerated_statuses: frozenset[int] = frozenset(),
+        empty_body: bool = False,
+    ) -> tuple[int, dict[str, object] | None]:
         observation = ProviderObservation("google_calendar", operation)
         try:
             with httpx.Client(
@@ -308,6 +412,9 @@ class GoogleCalendarAdapter:
             raise IntegrationProviderUnreachableError(
                 "integration provider unreachable"
             ) from exc
+        if response.status_code in tolerated_statuses:
+            observation.finish("success")
+            return response.status_code, None
         if response.status_code in {400, 401, 403} and (
             auth_failure or response.status_code in {401, 403}
         ):
@@ -320,6 +427,9 @@ class GoogleCalendarAdapter:
                 else "provider_error" if response.status_code >= 500 else "rejected"
             )
             raise IntegrationProviderResponseError("integration provider failed")
+        if empty_body:
+            observation.finish("success")
+            return response.status_code, None
         try:
             raw = response.json()
         except ValueError as exc:
@@ -329,4 +439,4 @@ class GoogleCalendarAdapter:
             observation.finish("invalid_response")
             raise IntegrationProviderResponseError("invalid provider response")
         observation.finish("success")
-        return cast(dict[str, object], raw)
+        return response.status_code, cast(dict[str, object], raw)

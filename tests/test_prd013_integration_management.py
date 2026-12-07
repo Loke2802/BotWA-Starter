@@ -29,6 +29,7 @@ from app.domain.access.contracts import ROLE_PERMISSIONS
 from app.domain.integration_management.contracts import (
     AvailabilityRequest,
     CalendarAvailability,
+    CalendarEventDraft,
     CalendarMetadata,
     IntegrationConnectionCreate,
     IntegrationConnectionUpdate,
@@ -72,8 +73,12 @@ class FakeGoogleCalendarAdapter:
         self.exchange_failure: str | None = None
         self.oauth_refresh_token: str | None = "provider-refresh-token"
         self.health_rotated_refresh_token: str | None = None
+        self.write_access_requested: bool | None = None
+        self.created_events: list[tuple[str, CalendarEventDraft]] = []
+        self.cancelled_events: list[tuple[str, str]] = []
 
-    def build_authorization_url(self, state: str) -> str:
+    def build_authorization_url(self, state: str, *, write_access: bool = False) -> str:
+        self.write_access_requested = write_access
         return f"https://accounts.example/authorize?state={state}"
 
     def exchange_authorization_code(self, code: str) -> OAuthTokenResult:
@@ -125,6 +130,17 @@ class FakeGoogleCalendarAdapter:
     ) -> list[CalendarAvailability]:
         assert refresh_token
         return [CalendarAvailability(start=request.start, end=request.end, busy=[])]
+
+    def create_event(
+        self, refresh_token: str, calendar_id: str, event: CalendarEventDraft
+    ) -> str:
+        assert refresh_token
+        self.created_events.append((calendar_id, event))
+        return event.event_id
+
+    def cancel_event(self, refresh_token: str, calendar_id: str, event_id: str) -> None:
+        assert refresh_token
+        self.cancelled_events.append((calendar_id, event_id))
 
 
 @pytest.fixture

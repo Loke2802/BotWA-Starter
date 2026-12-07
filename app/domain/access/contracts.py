@@ -95,6 +95,9 @@ Permission = Literal[
     "billing.manage",
     "onboarding.read",
     "onboarding.manage",
+    "appointments.read",
+    "appointments.book",
+    "appointments.configure",
     "platform.organizations.read",
     "platform.organizations.manage",
 ]
@@ -191,6 +194,9 @@ ALL_PERMISSIONS: tuple[Permission, ...] = (
     "billing.manage",
     "onboarding.read",
     "onboarding.manage",
+    "appointments.read",
+    "appointments.book",
+    "appointments.configure",
     "platform.organizations.read",
     "platform.organizations.manage",
 )
@@ -280,6 +286,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             "billing.cancel",
             "onboarding.read",
             "onboarding.manage",
+            "appointments.read",
+            "appointments.book",
+            "appointments.configure",
         )
     ),
     "organization_admin": frozenset(
@@ -361,6 +370,9 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             "billing.read",
             "onboarding.read",
             "onboarding.manage",
+            "appointments.read",
+            "appointments.book",
+            "appointments.configure",
         )
     ),
     "operator": frozenset(
@@ -394,6 +406,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             "business_calendar.resolve",
             "dashboard.read",
             "analytics.read",
+            "appointments.read",
+            "appointments.book",
         )
     ),
     "viewer": frozenset(
@@ -408,6 +422,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             "handoff.read",
             "dashboard.read",
             "analytics.read",
+            "appointments.read",
         )
     ),
 }

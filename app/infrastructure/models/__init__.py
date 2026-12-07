@@ -8,6 +8,11 @@ from app.infrastructure.models.analytics import (
     ConversationManagementEventModel,
     HandoffCycleModel,
 )
+from app.infrastructure.models.appointments import (
+    AppointmentModel,
+    AppointmentReminderModel,
+    BookableServiceModel,
+)
 from app.infrastructure.models.audit import AuditEventModel
 from app.infrastructure.models.automation_execution import (
     AutomationExecutionModel,
@@ -72,6 +77,9 @@ from app.infrastructure.models.whatsapp_message_transport import (
 )
 
 __all__ = [
+    "AppointmentModel",
+    "AppointmentReminderModel",
+    "BookableServiceModel",
     "AIJobModel",
     "AIMemoryModel",
     "AIAttemptModel",

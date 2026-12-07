@@ -1,5 +1,7 @@
 from collections.abc import Generator
 
+from sqlalchemy.orm import Session
+
 from app.application.integration_management.oauth_state import OAuthStateSigner
 from app.application.integration_management.service import IntegrationManagementService
 from app.application.plans.service import PlanEnforcementService
@@ -32,31 +34,37 @@ class IntegrationSettingsSecretCipher(SecretCipher):
         ).decrypt(value)
 
 
+def build_integration_management_service(
+    session: Session, settings: Settings
+) -> IntegrationManagementService:
+    adapter = GoogleCalendarAdapter(
+        client_id=settings.google_oauth_client_id,
+        client_secret=settings.google_oauth_client_secret,
+        redirect_uri=settings.google_oauth_redirect_uri,
+        timeout_seconds=settings.google_calendar_timeout_seconds,
+    )
+    return IntegrationManagementService(
+        IntegrationManagementRepository(session),
+        session,
+        IntegrationSettingsSecretCipher(settings),
+        OAuthStateSigner(
+            secret_key=(
+                settings.integration_oauth_state_secret or settings.auth_secret_key
+            ),
+            algorithm=settings.auth_algorithm,
+            ttl_seconds=settings.integration_oauth_state_ttl_seconds,
+        ),
+        IntegrationProviderRegistry((adapter,)),
+        SqlAlchemyAuditRepository(session),
+        PlanEnforcementService(SqlAlchemyPlanRepository(session)),
+    )
+
+
 def get_integration_management_service() -> Generator[IntegrationManagementService]:
     settings = get_settings()
     session_generator = get_session()
     session = next(session_generator)
     try:
-        adapter = GoogleCalendarAdapter(
-            client_id=settings.google_oauth_client_id,
-            client_secret=settings.google_oauth_client_secret,
-            redirect_uri=settings.google_oauth_redirect_uri,
-            timeout_seconds=settings.google_calendar_timeout_seconds,
-        )
-        yield IntegrationManagementService(
-            IntegrationManagementRepository(session),
-            session,
-            IntegrationSettingsSecretCipher(settings),
-            OAuthStateSigner(
-                secret_key=(
-                    settings.integration_oauth_state_secret or settings.auth_secret_key
-                ),
-                algorithm=settings.auth_algorithm,
-                ttl_seconds=settings.integration_oauth_state_ttl_seconds,
-            ),
-            IntegrationProviderRegistry((adapter,)),
-            SqlAlchemyAuditRepository(session),
-            PlanEnforcementService(SqlAlchemyPlanRepository(session)),
-        )
+        yield build_integration_management_service(session, settings)
     finally:
         session_generator.close()

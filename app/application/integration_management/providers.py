@@ -4,6 +4,7 @@ from typing import Protocol
 from app.domain.integration_management.contracts import (
     AvailabilityRequest,
     CalendarAvailability,
+    CalendarEventDraft,
     CalendarMetadata,
 )
 
@@ -24,16 +25,23 @@ class IntegrationProviderResponseError(IntegrationProviderError):
     pass
 
 
+class IntegrationProviderWriteNotGrantedError(IntegrationProviderAuthError):
+    """The stored grant predates PRD-025 or the owner unticked event access."""
+
+
 @dataclass(frozen=True)
 class OAuthTokenResult:
     access_token: str
     refresh_token: str | None
+    granted_scopes: frozenset[str] | None = None
 
 
 class CalendarIntegrationAdapter(Protocol):
     provider: str
 
-    def build_authorization_url(self, state: str) -> str: ...
+    def build_authorization_url(
+        self, state: str, *, write_access: bool = False
+    ) -> str: ...
 
     def exchange_authorization_code(self, code: str) -> OAuthTokenResult: ...
 
@@ -50,3 +58,11 @@ class CalendarIntegrationAdapter(Protocol):
     def get_availability(
         self, refresh_token: str, request: AvailabilityRequest
     ) -> list[CalendarAvailability]: ...
+
+    def create_event(
+        self, refresh_token: str, calendar_id: str, event: CalendarEventDraft
+    ) -> str: ...
+
+    def cancel_event(
+        self, refresh_token: str, calendar_id: str, event_id: str
+    ) -> None: ...

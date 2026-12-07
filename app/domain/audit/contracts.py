@@ -78,6 +78,10 @@ AuditAction = Literal[
     "subscription.reconciled",
     "onboarding.started",
     "onboarding.completed",
+    "appointment_service.created",
+    "appointment_service.updated",
+    "appointment.booked",
+    "appointment.cancelled",
 ]
 AuditResourceType = Literal[
     "ai_job",
@@ -97,6 +101,8 @@ AuditResourceType = Literal[
     "billing_account",
     "subscription",
     "onboarding",
+    "appointment_service",
+    "appointment",
 ]
 AuditStatus = Literal[
     "draft",
@@ -111,6 +117,8 @@ AuditStatus = Literal[
     "resolved",
     "pending",
     "failed",
+    "confirmed",
+    "cancelled",
 ]
 AuditChangedField = Literal[
     "name",
@@ -132,6 +140,9 @@ AuditChangedField = Literal[
     "date_exception",
     "holiday",
     "manual_override",
+    "booking_rules",
+    "reminders_enabled",
+    "active",
 ]
 
 

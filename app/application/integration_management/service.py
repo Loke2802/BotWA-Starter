@@ -1,7 +1,9 @@
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Literal
+from typing import Literal, TypeVar
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -17,6 +19,7 @@ from app.application.integration_management.providers import (
     IntegrationProviderAuthError,
     IntegrationProviderResponseError,
     IntegrationProviderUnreachableError,
+    IntegrationProviderWriteNotGrantedError,
 )
 from app.application.plans.service import PlanEnforcementService
 from app.domain.access.contracts import Permission
@@ -28,8 +31,11 @@ from app.domain.audit.contracts import (
 )
 from app.domain.audit.ports import AuditWriter
 from app.domain.integration_management.contracts import (
+    CALENDAR_EVENTS_WRITE,
     AvailabilityRequest,
+    BusyInterval,
     CalendarAvailability,
+    CalendarEventDraft,
     CalendarMetadata,
     GoogleCalendarConfiguration,
     IntegrationConnectionCreate,
@@ -40,6 +46,7 @@ from app.domain.integration_management.contracts import (
     IntegrationHealthCheckResponse,
     OAuthCallbackResponse,
     OAuthStartResponse,
+    validate_write_contract,
 )
 from app.domain.user.contracts import User
 from app.infrastructure.integrations.registry import (
@@ -110,6 +117,15 @@ class IntegrationProviderOperationError(IntegrationManagementError):
 
 
 Transition = Literal["activate", "deactivate", "archive"]
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class BookingCalendar:
+    """The writable Google calendar behind a bot's appointments (PRD-025)."""
+
+    integration_id: UUID
+    calendar_id: str
 
 
 class IntegrationManagementService:
@@ -307,6 +323,21 @@ class IntegrationManagementService:
             if description is not None and not isinstance(description, str):
                 raise IntegrationValidationError("description is invalid")
             row.description = description
+        final_capabilities = (
+            list(payload.capabilities)
+            if payload.capabilities is not None
+            else list(row.capabilities)
+        )
+        final_configuration = (
+            payload.configuration
+            if payload.configuration is not None
+            else GoogleCalendarConfiguration.model_validate(row.configuration)
+        )
+        try:
+            validate_write_contract(final_capabilities, final_configuration)
+        except ValueError as exc:
+            self.session.rollback()
+            raise IntegrationValidationError("write contract is invalid") from exc
         if payload.capabilities is not None:
             row.capabilities = list(payload.capabilities)
         if payload.configuration is not None:
@@ -531,7 +562,11 @@ class IntegrationManagementService:
         )
         try:
             adapter = self.providers.calendar(row.provider)
-            authorization_url = adapter.build_authorization_url(token)
+            authorization_url = (
+                adapter.build_authorization_url(token, write_access=True)
+                if CALENDAR_EVENTS_WRITE in row.capabilities
+                else adapter.build_authorization_url(token)
+            )
         except (
             IntegrationProviderNotSupportedError,
             IntegrationProviderResponseError,
@@ -741,3 +776,81 @@ class IntegrationManagementService:
         if row.status != "active":
             raise IntegrationNotActiveError("integration is not active")
         return row
+
+    # PRD-025 booking access. These are system calls made on behalf of an
+    # already-authorized appointment command, so they take no actor.
+
+    def booking_calendar(
+        self, organization_id: UUID, integration_id: UUID, bot_id: UUID
+    ) -> BookingCalendar:
+        row = self._active_connection(organization_id, integration_id)
+        if row.bot_id is not None and row.bot_id != bot_id:
+            raise IntegrationValidationError("integration belongs to another bot")
+        if CALENDAR_EVENTS_WRITE not in row.capabilities:
+            raise IntegrationValidationError("integration cannot write events")
+        configuration = GoogleCalendarConfiguration.model_validate(row.configuration)
+        if configuration.calendar_id is None or configuration.read_only:
+            raise IntegrationValidationError("booking calendar is not configured")
+        return BookingCalendar(row.id, configuration.calendar_id)
+
+    def booking_busy(
+        self,
+        organization_id: UUID,
+        calendar: BookingCalendar,
+        start: datetime,
+        end: datetime,
+    ) -> list[BusyInterval]:
+        row = self._active_connection(organization_id, calendar.integration_id)
+        request = AvailabilityRequest(
+            calendar_ids=[calendar.calendar_id], start=start, end=end
+        )
+        adapter = self.providers.calendar(row.provider)
+        results = self._provider_call(
+            lambda: adapter.get_availability(self._refresh_token(row), request)
+        )
+        return [interval for result in results for interval in result.busy]
+
+    def booking_create_event(
+        self,
+        organization_id: UUID,
+        calendar: BookingCalendar,
+        event: CalendarEventDraft,
+    ) -> str:
+        row = self._active_connection(organization_id, calendar.integration_id)
+        adapter = self.providers.calendar(row.provider)
+        return self._provider_call(
+            lambda: adapter.create_event(
+                self._refresh_token(row), calendar.calendar_id, event
+            )
+        )
+
+    def booking_cancel_event(
+        self, organization_id: UUID, calendar: BookingCalendar, event_id: str
+    ) -> None:
+        row = self._active_connection(organization_id, calendar.integration_id)
+        adapter = self.providers.calendar(row.provider)
+        self._provider_call(
+            lambda: adapter.cancel_event(
+                self._refresh_token(row), calendar.calendar_id, event_id
+            )
+        )
+
+    @staticmethod
+    def _provider_call(call: Callable[[], _T]) -> _T:
+        try:
+            return call()
+        except IntegrationProviderWriteNotGrantedError as exc:
+            raise IntegrationProviderOperationError(
+                "INTEGRATION_AUTH_REQUIRED"
+            ) from exc
+        except IntegrationProviderAuthError as exc:
+            raise IntegrationProviderOperationError("INTEGRATION_AUTH_FAILED") from exc
+        except IntegrationProviderUnreachableError as exc:
+            raise IntegrationProviderOperationError("INTEGRATION_UNREACHABLE") from exc
+        except (
+            IntegrationProviderNotSupportedError,
+            IntegrationProviderResponseError,
+        ) as exc:
+            raise IntegrationProviderOperationError(
+                "INTEGRATION_PROVIDER_ERROR"
+            ) from exc

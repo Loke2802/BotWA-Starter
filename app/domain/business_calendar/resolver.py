@@ -143,6 +143,34 @@ class BusinessHoursResolver:
             next_change_at=self._next_change(rules, instant, zone, decision.state),
         )
 
+    def open_intervals(
+        self,
+        rules: ResolutionRules,
+        zone: ZoneInfo,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> list[tuple[datetime, datetime]]:
+        """Minute-resolution open intervals in [window_start, window_end)."""
+        if window_start.tzinfo is None or window_end.tzinfo is None:
+            raise ValueError("window must be timezone-aware")
+        intervals: list[tuple[datetime, datetime]] = []
+        cursor = window_start.astimezone(UTC)
+        end = window_end.astimezone(UTC)
+        opened_at: datetime | None = None
+        while cursor < end:
+            is_open = self._decision(rules, cursor, cursor.astimezone(zone)).state == (
+                "open"
+            )
+            if is_open and opened_at is None:
+                opened_at = cursor
+            elif not is_open and opened_at is not None:
+                intervals.append((opened_at, cursor))
+                opened_at = None
+            cursor += timedelta(minutes=1)
+        if opened_at is not None:
+            intervals.append((opened_at, end))
+        return intervals
+
     def _decision(
         self, rules: ResolutionRules, instant: datetime, local: datetime
     ) -> _Decision:

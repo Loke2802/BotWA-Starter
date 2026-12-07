@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.dependencies import require_authenticated_user
 from app.api.whatsapp_configuration_dependencies import get_whatsapp_secret_cipher
 from app.application.contacts.crm import CrmConflict, CrmNotFound, CrmService
+from app.application.contacts.follow_up import FollowUpBusy, FollowUpError
 from app.application.contacts.identity import ContactIdentityHasher
 from app.domain.contacts.contracts import ContactIdentityNormalizer
 from app.domain.contacts.crm_contracts import (
@@ -51,8 +52,10 @@ def fail(exc: ValueError) -> HTTPException:
         return HTTPException(403, "No tienes permiso para realizar esta acción.")
     if isinstance(exc, CrmNotFound):
         return HTTPException(404, "No encontramos este contacto en tu empresa.")
-    if isinstance(exc, CrmConflict):
+    if isinstance(exc, (CrmConflict, FollowUpBusy)):
         return HTTPException(409, str(exc))
+    if isinstance(exc, FollowUpError):
+        return HTTPException(400, str(exc))
     return HTTPException(400, "Revisa los datos y el responsable seleccionado.")
 
 
@@ -111,6 +114,7 @@ def customers(
     ) = None,
     suggested: bool = False,
     due: bool = False,
+    failed: bool = False,
     identifier: str | None = Query(default=None, max_length=32),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
@@ -124,6 +128,7 @@ def customers(
             stage=stage,
             suggested=suggested,
             due=due,
+            failed=failed,
             identifier=identifier,
             page=page,
             page_size=page_size,

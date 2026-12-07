@@ -221,6 +221,9 @@ class WhatsAppConfigurationService:
             model.whatsapp_business_account_id = request.whatsapp_business_account_id
         if request.webhook_enabled is not None:
             model.webhook_enabled = request.webhook_enabled
+        if "follow_up_template_name" in request.model_fields_set:
+            model.follow_up_template_name = request.follow_up_template_name
+            model.follow_up_template_language = request.follow_up_template_language
         if (
             model.status == "active"
             and model.webhook_enabled
@@ -505,6 +508,8 @@ class WhatsAppConfigurationService:
             verify_token_configured=model.verify_token_ciphertext is not None,
             access_token_configured=model.access_token_ciphertext is not None,
             app_secret_configured=model.app_secret_ciphertext is not None,
+            follow_up_template_name=model.follow_up_template_name,
+            follow_up_template_language=model.follow_up_template_language,
             created_by_user_id=model.created_by_user_id,
             updated_by_user_id=model.updated_by_user_id,
             created_at=model.created_at,

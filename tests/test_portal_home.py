@@ -95,3 +95,22 @@ def test_credit_alert_speaks_plainly_for_each_status() -> None:
     )
     assert paused["level"] == "danger"
     assert "8 de diciembre" in paused["text"] and "mensajes fijos" in paused["text"]
+
+
+def test_home_lists_follow_ups_that_did_not_go_out() -> None:
+    result = summarize(
+        {
+            "crm": {
+                "stages": {},
+                "proposals": 0,
+                "customers": 0,
+                "follow_ups_due": 0,
+                "follow_ups_failed": 2,
+                "suggestions": 0,
+            },
+            "activity": {"conversations": 0, "previous": 0, "luri_only": 0, "days": []},
+            "credits": None,
+        }
+    )
+    [todo] = result["todo"]
+    assert todo["key"] == "failed" and todo["filters"] == {"failed": True}

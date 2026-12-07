@@ -4,12 +4,15 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     String,
+    Text,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import Uuid
@@ -39,6 +42,9 @@ class CustomerProfileModel(Base):
             name="customer_classification",
         ),
         CheckConstraint("version > 0", name="customer_version"),
+        CheckConstraint(
+            "follow_up_mode IN ('reminder','whatsapp')", name="customer_follow_up_mode"
+        ),
         Index(
             "ix_customer_profile_org_follow_up", "organization_id", "next_follow_up_at"
         ),
@@ -55,6 +61,18 @@ class CustomerProfileModel(Base):
         Uuid, ForeignKey("app_user.id")
     )
     next_follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # PRD-026: "whatsapp" sends the follow-up; "reminder" only shows it as due.
+    follow_up_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="reminder", server_default="reminder"
+    )
+    follow_up_message_ciphertext: Mapped[str | None] = mapped_column(Text)
+    # Current scheduled send; its outbound status is the follow-up status.
+    follow_up_outbound_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("outbound_message_attempt.id", ondelete="SET NULL")
+    )
+    do_not_contact: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     version: Mapped[int] = mapped_column(nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

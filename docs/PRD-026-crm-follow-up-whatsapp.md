@@ -1,7 +1,9 @@
 # PRD-026 — Seguimientos del CRM enviados por WhatsApp
 
-**Estado:** PROPUESTO (pendiente de aprobación; no hay código)
-**Fecha:** 2026-12-05
+**Estado:** APROBADO por el dueño el 2026-12-07 e implementado (migración
+`20261207_0030`). Las diferencias con la propuesta están en "Decisiones de
+implementación".
+**Fecha:** 2026-12-05 (propuesta), 2026-12-07 (implementación)
 **Depende de:** CRM de la intranet (`docs/CRM_INTRANET.md`), PRD-008 WhatsApp Live
 Messaging, alertas por plantilla al asesor (`adviser_alert.py`).
 
@@ -64,7 +66,6 @@ Se revalida todo justo antes de enviar, no solo al programar:
 
 - El contacto escribió después de que se programó el seguimiento
   ("El cliente respondió; revisa la conversación").
-- Hay un handoff humano activo o pedido en su conversación.
 - El contacto está archivado o clasificado como inactivo.
 - El contacto pidió no recibir mensajes (ver "Baja").
 - El canal de WhatsApp está inactivo o cambió de número.
@@ -80,24 +81,23 @@ Se revalida todo justo antes de enviar, no solo al programar:
 - La detección inicial es por lista fija de frases, sin IA, para no gastar créditos
   ni depender del modelo.
 
-## Datos (migración nueva, posterior a `20261204_0029` o a la de PRD-025 agenda si entra antes)
+## Datos (migración `20261207_0030`, posterior a `20261204_0029`)
 
 En `customer_profile`:
 
 - `follow_up_mode`: `reminder` | `whatsapp` (por defecto `reminder`).
 - `follow_up_message_ciphertext`: texto del seguimiento, cifrado como las notas.
-- `follow_up_status`: `scheduled` | `sent` | `failed` | `cancelled` | null.
-- `follow_up_status_reason`: código corto seguro (sin PII).
-- `follow_up_outbound_id`: intento de envío asociado.
+- `follow_up_outbound_id`: intento de envío actual (FK, `ON DELETE SET NULL`).
 - `do_not_contact`: booleano.
 
-Configuración de plantilla por empresa: reutiliza la configuración del canal de
-WhatsApp (`template_name`, `language` con las mismas validaciones que
-`AdviserAlertConfig`).
+En `whatsapp_channel_configuration`: `follow_up_template_name` y
+`follow_up_template_language`, con las mismas validaciones que `AdviserAlertConfig`.
 
 El envío usa `outbound_message_attempt` con clave de idempotencia
-`crm-follow-up:{contact_id}:{profile_version}` para que un mismo seguimiento nunca
-salga dos veces, aunque el worker se reinicie.
+`ai:crm-follow-up:{contact_id}:{profile_version}` para que un mismo seguimiento nunca
+salga dos veces, aunque el worker se reinicie. Lo entrega el `whatsapp-worker`
+existente. Si la agenda de citas (PRD-025) entra antes, su migración debe quedar
+antes o después de esta en la cadena.
 
 ## Permisos y seguridad
 
@@ -139,7 +139,7 @@ salga dos veces, aunque el worker se reinicie.
 
 - Pruebas de contrato, RBAC y aislamiento entre empresas.
 - Pruebas del worker: dentro de ventana (texto), fuera de ventana (plantilla), sin
-  plantilla (cancelado), horario nocturno (se pospone), cliente respondió, handoff,
+  plantilla (cancelado), horario nocturno (se pospone), cliente respondió,
   baja, cambio de versión, idempotencia tras reinicio.
 - Gates de `CORE_GOVERNANCE.md`: pytest, ruff, black, mypy; migración validada en
   Docker/PostgreSQL.
@@ -151,16 +151,42 @@ salga dos veces, aunque el worker se reinicie.
 1. Un seguimiento en modo WhatsApp sale una sola vez a la hora programada (o a las
    8:00 siguientes) y aparece en la conversación.
 2. Fuera de la ventana de 24 h solo sale como plantilla aprobada; nunca texto libre.
-3. Si el cliente respondió, hay handoff, está archivado o pidió baja, no sale y la
+3. Si el cliente respondió, está archivado o pidió baja, no sale y la
    ficha dice por qué.
 4. El modo "Solo recordarme" se comporta exactamente como hoy.
 5. Ningún dato de una empresa es visible o utilizable por otra.
 
-## Decisiones abiertas para el dueño
+## Decisiones tomadas
 
-1. ¿El texto libre dentro de la ventana de 24 h se usa, o siempre se envía la
-   plantilla para que el mensaje sea igual en todos los casos?
-2. ¿Una plantilla por empresa basta, o se necesitan varias (por ejemplo, una para
-   prospectos y otra para clientes)?
-3. ¿El envío automático se activa para todos los planes o solo para algunos
-   (PRD-018 planes y límites)?
+1. Dentro de la ventana de 24 h se envía el texto libre; fuera, la plantilla.
+2. Una plantilla de seguimiento por línea de WhatsApp (en la práctica, una por
+   empresa), con dos variables: `{{1}}` nombre del cliente y `{{2}}` el mensaje.
+3. Disponible en todos los planes; no consume créditos de IA.
+
+## Decisiones de implementación (2026-12-07)
+
+- **Solo contactos que ya escribieron.** Luri envía el seguimiento por la línea de la
+  última conversación del contacto. Un contacto registrado a mano que nunca escribió
+  solo admite "Solo recordarme". También es la señal de consentimiento más segura.
+- **El handoff humano no cancela.** El seguimiento lo escribió el propio equipo, así
+  que no hay riesgo de que el bot hable encima de una persona. Además, los handoffs
+  viejos quedan abiertos para siempre cuando el equipo responde desde el teléfono, y
+  bloquearían todos los envíos.
+- **El estado sale del intento de envío.** `customer_profile.follow_up_outbound_id`
+  apunta al intento en `outbound_message_attempt`; su estado y su código son el estado
+  y el motivo del seguimiento. No hay columnas de estado que sincronizar.
+  Códigos `CRM_*` = cancelado por Luri; cualquier otro = WhatsApp no lo aceptó.
+- **Clave `ai:crm-follow-up:{contacto}:{versión}`.** El prefijo `ai:` hace que un
+  worker anterior a este cambio falle el intento en vez de enviarlo sin revisiones.
+- **Reemplazo solo si cambia qué o cuándo.** Editar responsable o etapa conserva el
+  envío programado; cambiar fecha, modo, texto o "No contactar" cancela el anterior
+  (`CRM_FOLLOW_UP_REPLACED`) y crea uno nuevo. Si el envío ya está en curso, se pide
+  esperar un minuto (409).
+- **`next_follow_up_at` no se borra al enviar.** En modo WhatsApp ya no cuenta como
+  "Seguimiento pendiente"; los que no salieron se cuentan aparte y tienen su filtro.
+- **Baja:** frases completas ("baja", "stop", "no me escriban más", con "por favor" o
+  "gracias" alrededor). "¿Cómo me doy de baja de X?" no cuenta. Luri no responde nada
+  especial a la baja en esta entrega.
+- **Plantilla:** se configura en la vista de Clientes por quien tiene
+  `whatsapp_config.update`, vía `PATCH .../whatsapp-configurations/{id}` con
+  `follow_up_template_name` y `follow_up_template_language` (ambos o ninguno).

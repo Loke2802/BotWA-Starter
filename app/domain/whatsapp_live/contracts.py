@@ -43,7 +43,7 @@ class WhatsAppTemplateMessage(BaseModel):
 
     name: str = Field(pattern=r"^[a-z0-9_]{1,128}$")
     language: str = Field(pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$")
-    parameters: tuple[str, str, str] = Field(repr=False)
+    parameters: tuple[str, ...] = Field(repr=False, min_length=1, max_length=10)
 
 
 WhatsAppMessageType = Literal[

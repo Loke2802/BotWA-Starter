@@ -14,6 +14,7 @@ from app.application.appointments.service import (
     SlotUnavailableError,
 )
 from app.application.business_calendar.service import BusinessCalendarService
+from app.application.integration_management.oauth_state import OAuthStateSigner
 from app.application.integration_management.providers import (
     IntegrationProviderUnreachableError,
     IntegrationProviderWriteNotGrantedError,
@@ -44,20 +45,27 @@ from app.infrastructure.database import Base
 from app.infrastructure.integrations.registry import IntegrationProviderRegistry
 from app.infrastructure.models.appointments import AppointmentModel
 from app.infrastructure.models.audit import AuditEventModel
+from app.infrastructure.models.bot import BotModel
+from app.infrastructure.models.organization import OrganizationModel
 from app.infrastructure.models.user import UserModel
 from app.infrastructure.repositories.appointment_repository import (
     AppointmentRepository,
 )
 from app.infrastructure.repositories.audit_repository import SqlAlchemyAuditRepository
+from app.infrastructure.repositories.integration_management_repository import (
+    IntegrationManagementRepository,
+)
+from app.security.secret_cipher import EnvironmentSecretCipher
 from pydantic import SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from tests.plan_support import allow_all_plan_enforcement
 from tests.test_prd013_integration_management import (
     FakeGoogleCalendarAdapter,
     _actor,
-    _setup,
+    _key,
 )
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)  # 07:00 in Lima
@@ -113,9 +121,45 @@ class FakeBusinessHours:
 
 class World:
     def __init__(self, session: Session) -> None:
-        integrations, _, actor, organization_id, bot_id = _setup(session)
+        organization_id, bot_id = uuid4(), uuid4()
+        actor = _actor(organization_id)
+        # Flush parents first so the foreign keys hold on PostgreSQL too.
+        for row in (
+            OrganizationModel(
+                id=organization_id,
+                name="Kalivur",
+                slug=str(organization_id)[:12],
+                status="active",
+            ),
+            BotModel(
+                id=bot_id,
+                organization_id=organization_id,
+                name="Luri",
+                slug="luri",
+                status="active",
+            ),
+            UserModel(
+                id=actor.id,
+                organization_id=organization_id,
+                email=actor.email,
+                password_hash="x",
+                role=actor.role,
+                status="active",
+            ),
+        ):
+            session.add(row)
+            session.flush()
+        session.commit()
         self.adapter = BookingAdapter()
-        integrations.providers = IntegrationProviderRegistry((self.adapter,))
+        integrations = IntegrationManagementService(
+            IntegrationManagementRepository(session),
+            session,
+            EnvironmentSecretCipher(_key()),
+            OAuthStateSigner(secret_key="s" * 32),
+            IntegrationProviderRegistry((self.adapter,)),
+            SqlAlchemyAuditRepository(session),
+            allow_all_plan_enforcement(),
+        )
         self.session = session
         self.integrations = integrations
         self.actor = actor

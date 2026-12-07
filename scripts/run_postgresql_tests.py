@@ -27,6 +27,7 @@ POSTGRESQL_TESTS = (
     "tests/integration/test_prd020_postgresql_onboarding.py",
     "tests/integration/test_prd021_postgresql_security.py",
     "tests/integration/test_prd022_postgresql_observability.py",
+    "tests/integration/test_prd025_postgresql_appointments.py",
     "tests/test_contacts_inbound.py::test_postgresql_contact_creation_race_creates_one_contact",
 )
 

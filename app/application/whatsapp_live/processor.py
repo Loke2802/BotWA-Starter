@@ -15,6 +15,7 @@ from app.application.channel.messaging import (
 )
 from app.application.channel.resolver import ChannelResolutionError
 from app.application.channel.text_splitter import split_outbound_message
+from app.application.contacts.follow_up import CRM_FOLLOW_UP_PREFIX
 from app.application.conversation_management.service import (
     ConversationManagementService,
 )
@@ -28,6 +29,10 @@ from app.application.whatsapp_live.adviser_alert import (
     ALERT_PREFIX,
     build_adviser_template,
     configuration_digest,
+)
+from app.application.whatsapp_live.crm_follow_up import (
+    CrmFollowUpDelivery,
+    prepare_crm_follow_up,
 )
 from app.application.whatsapp_live.repository import (
     InboundMessageReceiptRepository,
@@ -425,9 +430,12 @@ class WhatsAppLiveMessageProcessor:
         is_reminder = attempt is not None and (
             attempt.idempotency_key or ""
         ).startswith(REMINDER_PREFIX)
+        is_crm = attempt is not None and (attempt.idempotency_key or "").startswith(
+            CRM_FOLLOW_UP_PREFIX
+        )
         if (
             attempt is not None
-            and is_reminder
+            and (is_reminder or is_crm)
             and attempt.status == "pending"
             and attempt.delivery_token is not None
             and attempt.delivery_started_at is not None
@@ -466,12 +474,33 @@ class WhatsAppLiveMessageProcessor:
             if reminder is None:
                 self._session.commit()
                 return False
+        crm: CrmFollowUpDelivery | None = None
+        if is_crm:
+            try:
+                crm = prepare_crm_follow_up(
+                    self._session, self._secret_cipher, attempt, self._now()
+                )
+            except ProviderError as exc:
+                self._outbound_repository.mark_failed(attempt.id, exc.code)
+                self._session.commit()
+                self._sync_outbound_attempt(attempt.id)
+                return False
+            if crm is None:
+                self._session.commit()
+                return False
         job = self._session.scalar(
             select(AIJobModel).where(AIJobModel.outbound_id == attempt.id)
         )
-        if not is_reminder and (
-            job is not None
-            or (attempt.idempotency_key and attempt.idempotency_key.startswith("ai:"))
+        if (
+            not is_reminder
+            and not is_crm
+            and (
+                job is not None
+                or (
+                    attempt.idempotency_key
+                    and attempt.idempotency_key.startswith("ai:")
+                )
+            )
         ):
             from app.application.generative_ai.policy import (
                 configuration as ai_configuration,
@@ -644,11 +673,27 @@ class WhatsAppLiveMessageProcessor:
             message.metadata["conversation_id"] = str(reminder.conversation_id)
             with atomic_transport(self._session):
                 self._record_outbound(message, attempt, context)
+        if crm is not None:
+            if (
+                message.external_recipient_id != crm.recipient
+                or message.text != crm.text
+                or message.reply_to_external_message_id is not None
+            ):
+                self._outbound_repository.mark_failed(
+                    attempt.id, "CRM_FOLLOW_UP_PAYLOAD_CHANGED"
+                )
+                self._session.commit()
+                self._sync_outbound_attempt(attempt.id)
+                return False
+            message.metadata["conversation_id"] = str(crm.conversation_id)
+            with atomic_transport(self._session):
+                self._record_outbound(message, attempt, context)
         delivered = await self._deliver(
             attempt.id,
             context,
             message,
             correlation_id or uuid4(),
+            template=crm.template if crm is not None else None,
         )
         self._sync_outbound_attempt(attempt.id)
         return delivered
@@ -857,6 +902,8 @@ class WhatsAppLiveMessageProcessor:
         context: ResolvedChannelContext,
         message: OutboundChannelMessage,
         correlation_id: UUID,
+        *,
+        template: WhatsAppTemplateMessage | None = None,
     ) -> bool:
         attempt = self._outbound_repository.claim_delivery(
             attempt_id, self._now(), self._max_attempts
@@ -911,11 +958,18 @@ class WhatsAppLiveMessageProcessor:
                     or configuration_digest(config) != message.text
                 ):
                     raise WhatsAppChannelDeliveryError("ADVISER_ALERT_NOT_AUTHORIZED")
-                template = build_adviser_template(
+                alert = build_adviser_template(
                     self._session, self._secret_cipher, attempt, config
                 )
-                if template is None:
+                if alert is None:
                     raise WhatsAppChannelDeliveryError("ADVISER_HANDOFF_NOT_PENDING")
+                delivery = await self._template_sender(message, context, alert)
+            elif template is not None:
+                # Only a revalidated CRM follow-up outside the 24 h window gets here.
+                if self._template_sender is None or not (
+                    attempt.idempotency_key or ""
+                ).startswith(CRM_FOLLOW_UP_PREFIX):
+                    raise WhatsAppChannelDeliveryError("TEMPLATE_NOT_AUTHORIZED")
                 delivery = await self._template_sender(message, context, template)
             else:
                 if message.metadata.get("lead_notification") and (

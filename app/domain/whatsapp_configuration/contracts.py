@@ -35,6 +35,8 @@ class WhatsAppChannelConfiguration(BaseModel):
     verify_token_configured: bool
     access_token_configured: bool
     app_secret_configured: bool
+    follow_up_template_name: str | None = None
+    follow_up_template_language: str | None = None
     created_by_user_id: UUID
     updated_by_user_id: UUID | None
     created_at: datetime
@@ -80,6 +82,25 @@ class WhatsAppChannelConfigurationUpdate(BaseModel):
         max_length=100,
     )
     webhook_enabled: bool | None = None
+    # PRD-026. Send both to set the template; send both as null to remove it.
+    follow_up_template_name: str | None = Field(
+        default=None, pattern=r"^[a-z0-9_]{1,128}$"
+    )
+    follow_up_template_language: str | None = Field(
+        default=None, pattern=r"^[a-z]{2,3}(_[A-Z]{2})?$"
+    )
+
+    @model_validator(mode="after")
+    def template_fields_together(self) -> Self:
+        fields = {"follow_up_template_name", "follow_up_template_language"}
+        sent = fields & self.model_fields_set
+        if sent and (
+            sent != fields
+            or (self.follow_up_template_name is None)
+            != (self.follow_up_template_language is None)
+        ):
+            raise ValueError("template name and language go together")
+        return self
 
     @field_validator(
         "display_name",

@@ -298,7 +298,7 @@ async function renderConversations(organizationId) {
 }
 
 async function renderContacts(organizationId) {
-  return window.LuriCRM.render(organizationId, api, renderView);
+  return window.LuriCRM.render(organizationId, api, renderView, state.permissions);
 }
 
 async function renderTeam() {

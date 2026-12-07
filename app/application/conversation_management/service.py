@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.application.audit.writer import append_user_audit
+from app.application.contacts.follow_up import record_opt_out
 from app.application.conversation_management.repository import (
     ConversationManagementRepository,
     ConversationMessageManagementRepository,
@@ -127,6 +128,15 @@ class ConversationManagementService:
             )
         )
         del record
+        if message.channel_type == "whatsapp":
+            # PRD-026: a customer who asks to stop gets no more CRM follow-ups.
+            record_opt_out(
+                self._session,
+                context.organization_id,
+                conversation.contact_id,
+                message.text,
+                datetime.now(UTC),
+            )
         self._commit()
         if created:
             safe_metric("record_conversation", "create", "success")

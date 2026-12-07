@@ -3,6 +3,14 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app.application.audit.writer import append_user_audit
+from app.application.contacts.follow_up import (
+    FollowUpError,
+    detach,
+    follow_up_state,
+    latest_whatsapp_conversation,
+    load_attempts,
+    schedule,
+)
 from app.application.contacts.identity import ContactIdentityHasher
 from app.application.contacts.lead_stage import ORDER, LeadInsight, load_insights
 from app.application.contacts.registration import preserve_registration
@@ -25,10 +33,16 @@ from app.infrastructure.models.customer_profile import CustomerProfileModel
 from app.infrastructure.models.human_handoff import HandoffSessionModel
 from app.infrastructure.models.message import MessageModel
 from app.infrastructure.models.user import UserModel
+from app.infrastructure.models.whatsapp_channel_configuration import (
+    WhatsAppChannelConfigurationModel,
+)
+from app.infrastructure.models.whatsapp_message_transport import (
+    OutboundMessageAttemptModel,
+)
 from app.infrastructure.repositories.audit_repository import SqlAlchemyAuditRepository
 from app.security.authorization import has_permission, require_scoped_permission
 from app.security.secret_cipher import SecretCipher
-from sqlalchemy import Select, func, select
+from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -67,7 +81,11 @@ class CrmService:
         contact: ContactModel,
         profile: CustomerProfileModel | None,
         insight: LeadInsight | None = None,
+        attempt: OutboundMessageAttemptModel | None = None,
     ) -> CustomerItem:
+        status, reason = follow_up_state(
+            attempt if profile and profile.follow_up_mode == "whatsapp" else None
+        )
         return CustomerItem(
             id=contact.id,
             display_name=(
@@ -87,7 +105,44 @@ class CrmService:
             lead_stage=insight.stage if insight else None,
             lead_reason=insight.reason if insight else None,
             lead_handed_off=insight.handed_off if insight else False,
+            follow_up_mode=profile.follow_up_mode if profile else "reminder",
+            follow_up_status=status,
+            follow_up_reason=reason,
+            do_not_contact=profile.do_not_contact if profile else False,
             **self._suggestion(profile, insight),
+        )
+
+    def _attempts(
+        self, org: UUID, profiles: list[CustomerProfileModel | None]
+    ) -> dict[UUID, OutboundMessageAttemptModel]:
+        return load_attempts(
+            self.session,
+            org,
+            [
+                p.follow_up_outbound_id
+                for p in profiles
+                if p and p.follow_up_outbound_id
+            ],
+        )
+
+    @staticmethod
+    def _failed(
+        query: Select[tuple[ContactModel, CustomerProfileModel]],
+    ) -> Select[tuple[ContactModel, CustomerProfileModel]]:
+        """WhatsApp follow-ups whose current send did not go out."""
+        current = CustomerProfileModel.follow_up_outbound_id
+        return query.join(
+            OutboundMessageAttemptModel, OutboundMessageAttemptModel.id == current
+        ).where(
+            CustomerProfileModel.follow_up_mode == "whatsapp",
+            OutboundMessageAttemptModel.status == "failed",
+        )
+
+    @staticmethod
+    def _reminder_due() -> ColumnElement[bool]:
+        """Due reminders only: WhatsApp follow-ups are sent, not waited on."""
+        return (CustomerProfileModel.next_follow_up_at <= datetime.now(UTC)) & (
+            func.coalesce(CustomerProfileModel.follow_up_mode, "reminder") == "reminder"
         )
 
     @staticmethod
@@ -124,6 +179,7 @@ class CrmService:
         stage: str | None = None,
         suggested: bool = False,
         due: bool,
+        failed: bool = False,
         identifier: str | None,
         page: int,
         page_size: int,
@@ -136,9 +192,9 @@ class CrmService:
                 == classification
             )
         if due:
-            query = query.where(
-                CustomerProfileModel.next_follow_up_at <= datetime.now(UTC)
-            )
+            query = query.where(self._reminder_due())
+        if failed:
+            query = self._failed(query)
         if identifier:
             require_scoped_permission(actor, "contacts.read_sensitive", org)
             identity = self.hasher.identify(org, "whatsapp", identifier)
@@ -170,8 +226,21 @@ class CrmService:
                     ordered.offset((page - 1) * page_size).limit(page_size)
                 ).all()
             ]
+        attempts = self._attempts(org, [p for _, p in rows])
         return CustomerList(
-            items=[self._item(c, p, insights.get(c.id)) for c, p in rows],
+            items=[
+                self._item(
+                    c,
+                    p,
+                    insights.get(c.id),
+                    (
+                        attempts.get(p.follow_up_outbound_id)
+                        if p and p.follow_up_outbound_id
+                        else None
+                    ),
+                )
+                for c, p in rows
+            ],
             total=total,
             page=page,
             page_size=page_size,
@@ -196,10 +265,14 @@ class CrmService:
         due = (
             self.session.scalar(
                 select(func.count()).select_from(
-                    query.where(
-                        CustomerProfileModel.next_follow_up_at <= datetime.now(UTC)
-                    ).subquery()
+                    query.where(self._reminder_due()).subquery()
                 )
+            )
+            or 0
+        )
+        failed = (
+            self.session.scalar(
+                select(func.count()).select_from(self._failed(query).subquery())
             )
             or 0
         )
@@ -219,6 +292,7 @@ class CrmService:
             customers=counts["customer"],
             inactive=counts["inactive"],
             follow_ups_due=due,
+            follow_ups_failed=failed,
             suggestions=suggestions,
             can_edit=has_permission(actor, "contacts.update"),
             can_create=has_permission(actor, "contacts.update")
@@ -326,8 +400,33 @@ class CrmService:
         c, p = row
         sensitive = has_permission(actor, "contacts.read_sensitive")
         insight = load_insights(self.session, self.cipher, org).get(c.id)
+        attempt = (
+            self._attempts(org, [p]).get(p.follow_up_outbound_id)
+            if p and p.follow_up_outbound_id
+            else None
+        )
+        line = latest_whatsapp_conversation(self.session, org, c.id)
+        channel = (
+            self.session.get(
+                WhatsAppChannelConfigurationModel, line.channel_configuration_id
+            )
+            if line and line.channel_configuration_id
+            else None
+        )
         return CustomerDetail(
-            **self._item(c, p, insight).model_dump(),
+            **self._item(c, p, insight, attempt).model_dump(),
+            follow_up_message=(
+                self.cipher.decrypt(p.follow_up_message_ciphertext)
+                if sensitive and p and p.follow_up_message_ciphertext
+                else None
+            ),
+            follow_up_line_ready=line is not None,
+            follow_up_template_ready=bool(
+                channel
+                and channel.organization_id == org
+                and channel.follow_up_template_name
+                and channel.follow_up_template_language
+            ),
             # What the customer said is conversation content: sensitive data only.
             lead_needs=(
                 [LeadNeed(label=k, value=v) for k, v in insight.needs]
@@ -382,6 +481,11 @@ class CrmService:
         require_scoped_permission(actor, "contacts.update", org)
         require_scoped_permission(actor, "contacts.read_sensitive", org)
         self._validate_assignee(org, data.assigned_user_id)
+        if data.follow_up_mode == "whatsapp":
+            raise FollowUpError(
+                "Luri solo puede enviar seguimientos a contactos que ya le escribieron "
+                "por WhatsApp. Usa «Solo recordarme» para este contacto."
+            )
         identity = self.hasher.identify(org, "whatsapp", data.whatsapp)
         existing = self.session.scalar(
             select(ContactModel.id).where(
@@ -419,6 +523,12 @@ class CrmService:
                     service_interest=data.service_interest,
                     assigned_user_id=data.assigned_user_id,
                     next_follow_up_at=data.next_follow_up_at,
+                    follow_up_message_ciphertext=(
+                        self.cipher.encrypt(data.follow_up_message)
+                        if data.follow_up_message
+                        else None
+                    ),
+                    do_not_contact=bool(data.do_not_contact),
                 )
             )
             self._audit(org, actor, contact.id)
@@ -435,7 +545,12 @@ class CrmService:
         self, org: UUID, contact_id: UUID, actor: User, data: CustomerUpdate
     ) -> CustomerDetail:
         require_scoped_permission(actor, "contacts.update", org)
-        if data.notes is not None:
+        if (
+            data.notes is not None
+            or data.follow_up_message is not None
+            or data.follow_up_mode == "whatsapp"
+        ):
+            # Writing to a customer's phone is sensitive, like reading it.
             require_scoped_permission(actor, "contacts.read_sensitive", org)
         self._validate_assignee(org, data.assigned_user_id)
         # Serialize creation/update of the optional profile on the existing contact.
@@ -459,15 +574,25 @@ class CrmService:
             )
         if profile is None:
             profile = CustomerProfileModel(
-                contact_id=contact_id, organization_id=org, version=0
+                contact_id=contact_id,
+                organization_id=org,
+                version=0,
+                follow_up_mode="reminder",
+                do_not_contact=False,
             )
             self.session.add(profile)
+        before = self._follow_up_snapshot(profile)
         profile.classification = data.classification
         profile.service_interest = data.service_interest
         profile.assigned_user_id = data.assigned_user_id
         profile.next_follow_up_at = data.next_follow_up_at
         profile.version += 1
         profile.updated_at = datetime.now(UTC)
+        try:
+            self._apply_follow_up(contact, profile, data, before)
+        except ValueError:
+            self.session.rollback()
+            raise
         contact.display_name_ciphertext = self.cipher.encrypt(data.display_name)
         if data.notes is not None:
             preserve_registration(contact, self.cipher)
@@ -485,6 +610,65 @@ class CrmService:
                 "No se pudo guardar la ficha. Actualiza e inténtalo nuevamente."
             ) from exc
         return self.detail(org, contact_id, actor)
+
+    def _follow_up_snapshot(
+        self, profile: CustomerProfileModel
+    ) -> tuple[str, datetime | None, str | None, bool]:
+        when = profile.next_follow_up_at
+        if when is not None and when.tzinfo is None:  # SQLite drops the offset
+            when = when.replace(tzinfo=UTC)
+        return (
+            profile.follow_up_mode or "reminder",
+            when,
+            (
+                self.cipher.decrypt(profile.follow_up_message_ciphertext)
+                if profile.follow_up_message_ciphertext
+                else None
+            ),
+            bool(profile.do_not_contact),
+        )
+
+    def _apply_follow_up(
+        self,
+        contact: ContactModel,
+        profile: CustomerProfileModel,
+        data: CustomerUpdate,
+        before: tuple[str, datetime | None, str | None, bool],
+    ) -> None:
+        """Replace the scheduled send only when what or when to send changed."""
+        if data.follow_up_mode is not None:
+            profile.follow_up_mode = data.follow_up_mode
+        if data.follow_up_message is not None:
+            profile.follow_up_message_ciphertext = (
+                self.cipher.encrypt(data.follow_up_message)
+                if data.follow_up_message
+                else None
+            )
+        if data.do_not_contact is not None:
+            profile.do_not_contact = data.do_not_contact
+        after = self._follow_up_snapshot(profile)
+        if after == before:
+            return
+        now = datetime.now(UTC)
+        detach(self.session, profile, "CRM_FOLLOW_UP_REPLACED", now)
+        mode, when, text, blocked = after
+        if mode != "whatsapp" or when is None:
+            return
+        if blocked:
+            if before[3]:
+                # The customer asked to stop; only lifting the flag re-enables sends.
+                raise FollowUpError(
+                    "Este contacto pidió no recibir mensajes. Quita la marca "
+                    "«No contactar» solo si volvió a autorizarlo."
+                )
+            return
+        if not text:
+            raise FollowUpError("Escribe el mensaje que Luri enviará al contacto.")
+        if when <= now:
+            raise FollowUpError(
+                "Elige una fecha y hora futuras para que Luri envíe el seguimiento."
+            )
+        schedule(self.session, self.cipher, contact, profile, text, now)
 
     def _audit(self, org: UUID, actor: User, contact_id: UUID) -> None:
         append_user_audit(

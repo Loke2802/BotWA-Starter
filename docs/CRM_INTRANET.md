@@ -11,8 +11,10 @@ clasificar prospectos/clientes/inactivos, indicar servicio de interés,
 asignar un responsable de la misma empresa y programar el próximo seguimiento.
 Incluye resumen, filtros, paginación, búsqueda de nombre en la página actual,
 archivo/reactivación y estados de carga, vacío y error.
-El seguimiento es un recordatorio visual: no envía mensajes ni agenda
-automatizaciones. No se implementan cobros ni se envían mensajes de WhatsApp.
+El seguimiento es un recordatorio visual por defecto. Desde PRD-026
+(`docs/PRD-026-crm-follow-up-whatsapp.md`) cada ficha puede elegir "Enviar por
+WhatsApp automáticamente": Luri envía el texto (o la plantilla aprobada fuera de las
+24 h) a la hora programada y la ficha muestra si salió o por qué no.
 
 ## Datos y permisos
 

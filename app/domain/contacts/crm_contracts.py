@@ -7,6 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 Classification = Literal["lead", "proposal", "customer", "inactive"]
 LeadStage = Literal["curious", "interested", "qualified"]
 ServiceInterest = Literal["undecided", "luri", "site", "marketing", "other"]
+FollowUpMode = Literal["reminder", "whatsapp"]
+# scheduled: waiting for its time; sent: Meta accepted it; cancelled: Luri chose
+# not to send (reason says why); failed: WhatsApp refused or the outcome is unknown.
+FollowUpStatus = Literal["scheduled", "sent", "cancelled", "failed"]
 
 
 class CustomerEdit(BaseModel):
@@ -17,6 +21,10 @@ class CustomerEdit(BaseModel):
     assigned_user_id: UUID | None = None
     next_follow_up_at: datetime | None = None
     notes: str | None = Field(default=None, max_length=4000)
+    # None keeps the stored value, so older clients never cancel a scheduled send.
+    follow_up_mode: FollowUpMode | None = None
+    follow_up_message: str | None = Field(default=None, max_length=1000)
+    do_not_contact: bool | None = None
 
     @field_validator("next_follow_up_at")
     @classmethod
@@ -51,6 +59,10 @@ class CustomerItem(BaseModel):
     lead_handed_off: bool = False
     lead_suggestion: Literal["proposal", "customer"] | None = None
     lead_suggestion_reason: str | None = None
+    follow_up_mode: FollowUpMode = "reminder"
+    follow_up_status: FollowUpStatus | None = None
+    follow_up_reason: str | None = None
+    do_not_contact: bool = False
 
 
 class LeadNeed(BaseModel):
@@ -67,6 +79,12 @@ class CustomerDetail(CustomerItem):
     conversation_id: UUID | None = None
     lead_needs: list[LeadNeed] = Field(default_factory=list)
     lead_missing: list[str] = Field(default_factory=list)
+    # The follow-up text is written to the customer: sensitive data only.
+    follow_up_message: str | None = None
+    # Whether Luri can send: a WhatsApp conversation exists and, for sends outside
+    # the 24 h window, its line has an approved template configured.
+    follow_up_line_ready: bool = False
+    follow_up_template_ready: bool = False
 
 
 class CustomerList(BaseModel):
@@ -89,6 +107,7 @@ class CrmSummary(BaseModel):
     customers: int
     inactive: int
     follow_ups_due: int
+    follow_ups_failed: int = 0
     suggestions: int = 0
     can_edit: bool
     can_create: bool

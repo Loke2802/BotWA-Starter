@@ -684,3 +684,30 @@ def test_activity_counts_days_in_business_timezone_and_luri_only(crm):  # type: 
     assert result["waiting"] == 1  # "handed": the customer wrote last
     assert sum(d["conversations"] for d in result["days"]) == 4
     assert client.get(url, params={"tz": "Mars/Base"}).status_code == 422
+
+
+def test_whatsapp_follow_up_needs_a_conversation(crm):  # type: ignore[no-untyped-def]
+    client, _, actor, _, _ = crm
+    url = f"/organizations/{actor.organization_id}/crm/customers"
+    created = client.post(url, json=payload()).json()
+    response = client.put(
+        f"{url}/{created['id']}",
+        json={
+            "display_name": "Cliente ficticio",
+            "version": created["version"],
+            "next_follow_up_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+            "follow_up_mode": "whatsapp",
+            "follow_up_message": "¿Seguimos?",
+        },
+    )
+    assert response.status_code == 400
+    assert "ya le escribieron" in response.json()["detail"]
+    detail = client.get(f"{url}/{created['id']}").json()
+    assert detail["follow_up_mode"] == "reminder"
+    assert detail["follow_up_line_ready"] is False
+    assert (
+        client.post(
+            url, json=payload(whatsapp="+12025550148", follow_up_mode="whatsapp")
+        ).status_code
+        == 400
+    )

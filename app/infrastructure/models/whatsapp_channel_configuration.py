@@ -75,6 +75,13 @@ class WhatsAppChannelConfigurationModel(Base):
     verify_token_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     access_token_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
     app_secret_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # PRD-026: Meta-approved template for CRM follow-ups outside the 24 h window.
+    follow_up_template_name: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+    follow_up_template_language: Mapped[str | None] = mapped_column(
+        String(10), nullable=True
+    )
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid,
         ForeignKey("app_user.id"),

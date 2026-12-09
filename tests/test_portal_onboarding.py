@@ -89,7 +89,7 @@ def test_steps_done() -> None:
 
 
 def test_steps_done_whatsapp_needs_an_active_channel() -> None:
-    state = {"profile": None, "ai": {"needs": []}, "knowledge": 0}
+    state: dict[str, object] = {"profile": None, "ai": {"needs": []}, "knowledge": 0}
     draft = call("stepsDone", {**state, "channels": [{"status": "draft"}]})
     active = call("stepsDone", {**state, "channels": [{"status": "active"}]})
     assert draft["whatsapp"] is False and active["whatsapp"] is True

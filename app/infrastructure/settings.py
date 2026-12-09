@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     whatsapp_access_token: str = ""
     whatsapp_phone_number_id: str = ""
     whatsapp_api_version: str = "v22.0"
+    # Meta Embedded Signup ("Conectar mi WhatsApp"); off until all four are set.
+    meta_app_id: str = ""
+    meta_app_secret: SecretStr | None = None
+    meta_embedded_signup_config_id: str = ""
+    public_api_base_url: str = ""
     whatsapp_secret_encryption_key: str = ""
     whatsapp_secret_previous_encryption_keys: str = ""
     integration_secret_encryption_key: str = ""

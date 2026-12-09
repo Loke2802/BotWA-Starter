@@ -131,3 +131,34 @@ class WhatsAppChannelConfigurationListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+_META_ID = r"^[0-9]{1,30}$"
+
+
+class WhatsAppEmbeddedSignupRequest(BaseModel):
+    """What the portal gets back from Meta's Embedded Signup popup."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: str = Field(min_length=1, max_length=2000, repr=False)
+    whatsapp_business_account_id: str = Field(pattern=_META_ID)
+    phone_number_id: str | None = Field(default=None, pattern=_META_ID)
+    # True when the owner keeps using the WhatsApp Business app (coexistence).
+    coexistence: bool
+    pin: str | None = Field(default=None, pattern=r"^[0-9]{6}$", repr=False)
+
+    @model_validator(mode="after")
+    def validate_pin(self) -> Self:
+        if not self.coexistence and self.pin is None:
+            raise ValueError("a new number needs a 6-digit PIN")
+        return self
+
+
+class WhatsAppEmbeddedSignupSettingsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    enabled: bool
+    app_id: str | None
+    config_id: str | None
+    graph_api_version: str

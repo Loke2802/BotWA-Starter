@@ -56,7 +56,7 @@
   }
 
   // Which of the seven steps already have data; "whatsapp" is the Luri team's.
-  function stepsDone({profile, ai, knowledge}) {
+  function stepsDone({profile, ai, knowledge, channels}) {
     const hours = profile?.business_hours || {};
     return {
       business: Boolean(profile?.address && DAYS.some(([day]) => hours[day]?.enabled)),
@@ -65,7 +65,7 @@
       questions: (ai.needs || []).some((n) => n.required),
       handoff: Boolean(profile?.handoff_enabled),
       messages: Boolean(ai.opening_reply),
-      whatsapp: false,
+      whatsapp: (channels || []).some((c) => c.status === "active"),
     };
   }
 
@@ -77,7 +77,41 @@
     return own.concat(suggested);
   }
 
-  const pure = {DAYS, questionsSnapshot, messagesSnapshot, mergeStyle, stripStyle, parseStyle, stepsDone, questionRows, list};
+  // Meta's Embedded Signup popup posts its result from a facebook.com page.
+  function isMetaOrigin(origin) {
+    try {
+      const url = new URL(origin);
+      return url.protocol === "https:" && (url.hostname === "facebook.com" || url.hostname.endsWith(".facebook.com"));
+    } catch { return false; }
+  }
+  // Accepts session info v4 (waba_id) and v5 (messaging_account_ids, is_on_biz_app).
+  function signupSession(raw) {
+    let message = raw;
+    if (typeof raw === "string") { try { message = JSON.parse(raw); } catch { return null; } }
+    if (!message || message.type !== "WA_EMBEDDED_SIGNUP") return null;
+    const data = message.data || {};
+    return {
+      event: String(message.event || ""),
+      waba_id: data.waba_id || (Array.isArray(data.messaging_account_ids) ? data.messaging_account_ids[0] : null) || null,
+      phone_number_id: data.phone_number_id || null,
+      coexistence: message.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" || data.is_on_biz_app === true,
+      error: data.error_message || null,
+    };
+  }
+  function signupPayload(code, session, pin) {
+    if (!session || session.event === "CANCEL") throw new Error("Cerraste la ventana de Meta antes de terminar. Vuelve a pulsar «Conectar mi WhatsApp».");
+    if (session.event === "ERROR") throw new Error("Meta mostró un error: " + (session.error || "inténtalo de nuevo") + ".");
+    if (!code || !session.waba_id) throw new Error("Meta no terminó la conexión. Vuelve a pulsar «Conectar mi WhatsApp».");
+    const body = {code, whatsapp_business_account_id: String(session.waba_id), coexistence: session.coexistence};
+    if (session.phone_number_id) body.phone_number_id = String(session.phone_number_id);
+    if (!session.coexistence) {
+      if (!/^[0-9]{6}$/.test(pin || "")) throw new Error("Meta conectó un número nuevo: elige «Es un número nuevo», escribe un PIN de 6 dígitos y vuelve a conectar.");
+      body.pin = pin;
+    }
+    return body;
+  }
+
+  const pure = {DAYS, questionsSnapshot, messagesSnapshot, mergeStyle, stripStyle, parseStyle, stepsDone, questionRows, list, isMetaOrigin, signupSession, signupPayload};
   if (typeof module !== "undefined" && module.exports) {
     module.exports = pure;
     return;
@@ -101,13 +135,17 @@
     const head = '<div class="view-heading"><div><h3>Cuestionario de alta</h3><p class="muted">Contesta unas preguntas y Luri queda listo para atender a tus clientes. Cada paso se guarda solo.</p></div></div>';
     if (!bot) return head + '<p class="empty">Esta empresa aún no tiene un asistente. El equipo de Luri lo crea primero.</p>';
     const botPath = "/bots/" + encodeURIComponent(bot.id);
-    const [profileResult, templatesResult, knowledge] = await Promise.all([
+    const orgBotPath = "/organizations/" + encodeURIComponent(org) + botPath;
+    const [profileResult, templatesResult, knowledge, channels, signup] = await Promise.all([
       safe(botPath + "/business-configuration"),
       safe("/ai-question-templates"),
-      safe("/organizations/" + encodeURIComponent(org) + botPath + "/knowledge?page=1&page_size=1"),
+      safe(orgBotPath + "/knowledge?page=1&page_size=1"),
+      safe(orgBotPath + "/whatsapp-configurations?page=1&page_size=20"),
+      safe("/whatsapp/embedded-signup/settings"),
     ]);
-    ctx = {org, deps, bot, botPath, profile: profileResult.business_configuration || null, templates: templatesResult.templates || {}, knowledge: knowledge.total || 0};
-    const done = stepsDone({profile: ctx.profile, ai: ai(), knowledge: ctx.knowledge});
+    ctx = {org, deps, bot, botPath, orgBotPath, profile: profileResult.business_configuration || null, templates: templatesResult.templates || {}, knowledge: knowledge.total || 0,
+      channels: channels.items || [], signup: signup.enabled ? signup : null};
+    const done = stepsDone({profile: ctx.profile, ai: ai(), knowledge: ctx.knowledge, channels: ctx.channels});
     if (current === null) current = Math.max(0, STEPS.findIndex(([key]) => !done[key]));
     return head + body(done);
   }
@@ -197,8 +235,16 @@
         '<label>Segundo seguimiento (a las 12 h)<textarea name="follow_up_2" maxlength="1000" rows="2">' + esc(m.follow_up_replies[1] || "") + "</textarea></label>" +
         (ai().whatsapp_ads_only ? "" : '<p class="field-hint">Los seguimientos solo se envían a quienes llegan desde anuncios; el equipo de Luri activa esa opción.</p>');
     }
-    return "<p>Conectar tu número de WhatsApp con Meta lo hace el equipo de Luri, junto con el paquete de créditos y la activación de la IA.</p>" +
-      '<p class="field-hint">Si sigues respondiendo desde la app WhatsApp Business del celular, Luri se pausa en esa conversación cuando tú respondes.</p>';
+    const appHint = '<p class="field-hint">Si sigues respondiendo desde la app WhatsApp Business del celular, Luri se pausa en esa conversación cuando tú respondes.</p>';
+    const active = ctx.channels.filter((c) => c.status === "active");
+    if (active.length) return "<p>✓ Tu WhatsApp está conectado: <strong>" + active.map((c) => esc(c.display_name)).join(", ") + "</strong>.</p>" + appHint;
+    if (!ctx.signup) return "<p>Conectar tu número de WhatsApp con Meta lo hace el equipo de Luri, junto con el paquete de créditos y la activación de la IA.</p>" + appHint;
+    if (!["whatsapp_config.create", "whatsapp_config.rotate_secrets", "whatsapp_config.activate"].every(can)) return '<p class="empty">Solo el dueño de la cuenta puede conectar el número de WhatsApp.</p>';
+    return "<p>Conecta tu número en un par de minutos. Se abrirá una ventana de Meta: entra con tu Facebook, elige tu negocio y tu número.</p>" +
+      '<fieldset><legend>Tu número</legend><label class="crm-check"><input type="radio" name="wa_mode" value="app" checked> Ya atiendo con la app WhatsApp Business en este número (recomendado: tus chats y la app siguen funcionando)</label>' +
+      '<label class="crm-check"><input type="radio" name="wa_mode" value="new"> Es un número nuevo, sin WhatsApp</label></fieldset>' +
+      '<label>PIN de 6 dígitos (solo número nuevo; guárdalo, Meta lo pide para proteger tu número)<input name="wa_pin" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="off"></label>' +
+      '<button type="button" class="primary-button compact-button" data-onboarding-connect>Conectar mi WhatsApp</button>' + appHint;
   }
 
   // Builds the request for the current step; null means "nothing to save, just move on".
@@ -268,6 +314,7 @@
       form.elements.follow_up_1.value = t.follow_ups[0] || "";
       form.elements.follow_up_2.value = t.follow_ups[1] || "";
     });
+    content.querySelector("[data-onboarding-connect]")?.addEventListener("click", (event) => connectWhatsApp(form, event.currentTarget));
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const error = form.querySelector(".form-error");
@@ -294,6 +341,53 @@
         button.disabled = false;
       }
     });
+  }
+
+  let sdk = null;
+  function loadSdk(appId, version) {
+    if (sdk) return sdk;
+    sdk = new Promise((resolve, reject) => {
+      root.fbAsyncInit = () => { root.FB.init({appId, autoLogAppEvents: true, xfbml: false, version}); resolve(root.FB); };
+      const script = document.createElement("script");
+      script.src = "https://connect.facebook.net/es_LA/sdk.js";
+      script.async = true;
+      script.crossOrigin = "anonymous";
+      script.onerror = () => { sdk = null; reject(new Error("No se pudo abrir Meta. Revisa tu conexión o desactiva el bloqueador de anuncios.")); };
+      document.head.appendChild(script);
+    });
+    return sdk;
+  }
+
+  async function connectWhatsApp(form, button) {
+    const error = form.querySelector(".form-error");
+    error.textContent = "";
+    const newNumber = form.elements.wa_mode.value === "new";
+    const pin = String(form.elements.wa_pin.value || "").trim();
+    if (newNumber && !/^[0-9]{6}$/.test(pin)) { error.textContent = "Escribe un PIN de 6 dígitos para tu número nuevo."; return; }
+    button.disabled = true;
+    let session = null;
+    const listener = (event) => { if (isMetaOrigin(event.origin)) session = signupSession(event.data) || session; };
+    root.addEventListener("message", listener);
+    try {
+      const FB = await loadSdk(ctx.signup.app_id, ctx.signup.graph_api_version);
+      const extras = {setup: {}, sessionInfoVersion: "3"};
+      if (!newNumber) extras.featureType = "whatsapp_business_app_onboarding";
+      // FB.login wants a plain callback, so wrap it in a promise.
+      const code = await new Promise((resolve) => FB.login((response) => resolve(response?.authResponse?.code || null),
+        {config_id: ctx.signup.config_id, response_type: "code", override_default_response_type: true, extras}));
+      // The session message can arrive just after the login callback.
+      for (let i = 0; i < 20 && code && !session; i++) await new Promise((r) => setTimeout(r, 250));
+      const body = signupPayload(code, session, pin);
+      button.textContent = "Conectando…";
+      await ctx.deps.api(ctx.orgBotPath + "/whatsapp-configurations/embedded-signup", {method: "POST", body: JSON.stringify(body)});
+      ctx.deps.refresh();
+    } catch (failure) {
+      error.textContent = failure.message || "No se pudo conectar. Inténtalo de nuevo.";
+      button.disabled = false;
+      button.textContent = "Conectar mi WhatsApp";
+    } finally {
+      root.removeEventListener("message", listener);
+    }
   }
 
   root.LuriOnboarding = {...pure, render, mount, reset() { current = null; ctx = null; template = ""; custom = []; }};

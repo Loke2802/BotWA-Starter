@@ -86,3 +86,70 @@ def test_steps_done() -> None:
         "messages": False,
         "whatsapp": False,
     }
+
+
+def test_steps_done_whatsapp_needs_an_active_channel() -> None:
+    state = {"profile": None, "ai": {"needs": []}, "knowledge": 0}
+    draft = call("stepsDone", {**state, "channels": [{"status": "draft"}]})
+    active = call("stepsDone", {**state, "channels": [{"status": "active"}]})
+    assert draft["whatsapp"] is False and active["whatsapp"] is True
+
+
+def test_embedded_signup_messages_v4_and_v5() -> None:
+    assert call("isMetaOrigin", "https://www.facebook.com") is True
+    assert call("isMetaOrigin", "https://web.facebook.com") is True
+    assert call("isMetaOrigin", "https://evilfacebook.com") is False
+    assert call("isMetaOrigin", "http://www.facebook.com") is False
+    v4 = {
+        "type": "WA_EMBEDDED_SIGNUP",
+        "event": "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING",
+        "data": {"waba_id": "222"},
+    }
+    session = call("signupSession", json.dumps(v4))
+    assert session["waba_id"] == "222" and session["coexistence"] is True
+    assert call("signupPayload", "code", session, "") == {
+        "code": "code",
+        "whatsapp_business_account_id": "222",
+        "coexistence": True,
+    }
+    v5 = {
+        "type": "WA_EMBEDDED_SIGNUP",
+        "event": "FINISH",
+        "data": {
+            "phone_number_id": "333",
+            "messaging_account_ids": ["444"],
+            "is_on_biz_app": False,
+        },
+    }
+    session = call("signupSession", v5)
+    assert session["waba_id"] == "444" and session["coexistence"] is False
+    assert call("signupPayload", "c", session, "123456")["pin"] == "123456"
+    assert call("signupSession", "not json") is None
+    assert call("signupSession", {"type": "OTHER"}) is None
+
+
+def test_embedded_signup_payload_errors_are_plain_spanish() -> None:
+    program = (
+        f"const o=require({json.dumps(str(SCRIPT))});"
+        "const out=[];"
+        "for (const [code, s, pin] of ["
+        "['c', {event:'CANCEL'}, ''],"
+        "['c', {event:'ERROR', error:'x'}, ''],"
+        "[null, {event:'FINISH', waba_id:'1', coexistence:true}, ''],"
+        "['c', {event:'FINISH', waba_id:'1', coexistence:false}, '12']]) {"
+        "try { o.signupPayload(code, s, pin); out.push('ok'); }"
+        "catch (e) { out.push(e.message); } }"
+        "console.log(JSON.stringify(out));"
+    )
+    done = subprocess.run(
+        [NODE or "node", "-e", program],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    messages = json.loads(done.stdout)
+    assert "Cerraste la ventana" in messages[0]
+    assert messages[1].startswith("Meta mostró un error: x")
+    assert "no terminó" in messages[2]
+    assert "PIN de 6 dígitos" in messages[3]

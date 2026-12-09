@@ -15,8 +15,16 @@ from fastapi.responses import PlainTextResponse
 
 from app.api.dependencies import require_permission
 from app.api.whatsapp_configuration_dependencies import (
+    embedded_signup_enabled,
     get_whatsapp_configuration_service,
+    get_whatsapp_embedded_signup_service,
     get_whatsapp_webhook_validation_service,
+)
+from app.application.whatsapp_configuration.embedded_signup import (
+    EmbeddedSignupPhoneError,
+    EmbeddedSignupUnavailableError,
+    MetaOnboardingError,
+    WhatsAppEmbeddedSignupService,
 )
 from app.application.whatsapp_configuration.service import (
     WhatsAppConfigurationBotNotFoundError,
@@ -37,8 +45,11 @@ from app.domain.whatsapp_configuration.contracts import (
     WhatsAppChannelConfigurationResponse,
     WhatsAppChannelConfigurationStatus,
     WhatsAppChannelConfigurationUpdate,
+    WhatsAppEmbeddedSignupRequest,
+    WhatsAppEmbeddedSignupSettingsResponse,
     WhatsAppSecretRotation,
 )
+from app.infrastructure.settings import get_settings
 
 router = APIRouter(
     prefix="/organizations/{organization_id}/bots/{bot_id}/whatsapp-configurations",
@@ -284,6 +295,91 @@ def rotate_configuration_secrets(
             request,
             actor,
         )
+    except ValueError as exc:
+        _raise_configuration_error(exc)
+    return WhatsAppChannelConfigurationResponse(configuration=configuration)
+
+
+# Plain-language messages for the owner; one per Graph API step.
+_META_STEP_MESSAGES = {
+    "exchange_code": (
+        "Meta no confirmó la conexión. Vuelve a pulsar «Conectar mi WhatsApp»."
+    ),
+    "phone_numbers": "No pudimos leer tu número en Meta. Inténtalo de nuevo.",
+    "phone_number": "No pudimos leer tu número en Meta. Inténtalo de nuevo.",
+    "register": (
+        "Meta no aceptó el PIN o el número. Revisa el PIN de 6 "
+        "dígitos e inténtalo de nuevo."
+    ),
+    "subscribe": (
+        "Tu número quedó en Meta, pero no pudimos recibir sus "
+        "mensajes. Inténtalo de nuevo."
+    ),
+}
+
+
+@webhook_router.get(
+    "/whatsapp/embedded-signup/settings",
+    response_model=WhatsAppEmbeddedSignupSettingsResponse,
+)
+def embedded_signup_settings(
+    actor: Annotated[User, Depends(require_permission("whatsapp_config.read"))],
+) -> WhatsAppEmbeddedSignupSettingsResponse:
+    settings = get_settings()
+    enabled = embedded_signup_enabled(settings)
+    return WhatsAppEmbeddedSignupSettingsResponse(
+        enabled=enabled,
+        app_id=settings.meta_app_id if enabled else None,
+        config_id=settings.meta_embedded_signup_config_id if enabled else None,
+        graph_api_version=settings.whatsapp_api_version,
+    )
+
+
+@router.post(
+    "/embedded-signup",
+    response_model=WhatsAppChannelConfigurationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def connect_with_embedded_signup(
+    organization_id: UUID,
+    bot_id: UUID,
+    request: WhatsAppEmbeddedSignupRequest,
+    service: Annotated[
+        WhatsAppEmbeddedSignupService,
+        Depends(get_whatsapp_embedded_signup_service),
+    ],
+    actor: Annotated[User, Depends(require_permission("whatsapp_config.create"))],
+) -> WhatsAppChannelConfigurationResponse:
+    try:
+        configuration = service.connect(organization_id, bot_id, request, actor)
+    except EmbeddedSignupUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "La conexión con Meta aún no está habilitada. Escríbele al "
+                "equipo de Luri."
+            ),
+        ) from exc
+    except MetaOnboardingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=_META_STEP_MESSAGES.get(
+                exc.step, "Meta no respondió. Inténtalo de nuevo."
+            ),
+        ) from exc
+    except EmbeddedSignupPhoneError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Tu cuenta de WhatsApp tiene varios números. Escríbele al "
+                "equipo de Luri."
+            ),
+        ) from exc
+    except WhatsAppConfigurationConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este número ya está conectado a Luri o no se pudo guardar.",
+        ) from exc
     except ValueError as exc:
         _raise_configuration_error(exc)
     return WhatsAppChannelConfigurationResponse(configuration=configuration)

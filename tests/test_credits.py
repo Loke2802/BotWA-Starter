@@ -127,6 +127,14 @@ def test_usage_counts_responses_by_model_rate_and_token_blocks(env: Env) -> None
     assert cost == pytest.approx((13000 * 0.5 + 4000 * 2 + 30000 * 2 + 15000 * 8) / 1e6)
 
 
+def test_claude_models_use_their_own_credit_rates(env: Env) -> None:
+    env.job("claude-haiku-5-5", (15000, 1000))  # 16k → 1 block × 1
+    env.job("claude-sonnet-5-5", (30000, 5000))  # 35k → 2 blocks × 6
+
+    usage = service(env.session).usage(env.org, user(env.org, "organization_admin"))
+    assert (usage.month.used, usage.month.responses) == (13, 2)
+
+
 def test_plan_and_grants_are_platform_only_and_raise_allowance(env: Env) -> None:
     env.job("gpt-6-luna", (1000, 100))
     platform = user(env.other, "platform_admin")

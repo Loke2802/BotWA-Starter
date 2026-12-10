@@ -1,8 +1,13 @@
 from collections.abc import Generator
+from typing import Annotated
 
-from fastapi import HTTPException, status
+from fastapi import Depends, HTTPException, status
 
 from app.application.plans.service import PlanEnforcementService
+from app.application.whatsapp_configuration.embedded_signup import (
+    MetaOnboardingPort,
+    WhatsAppEmbeddedSignupService,
+)
 from app.application.whatsapp_configuration.resolver import (
     WhatsAppChannelResolver,
 )
@@ -25,7 +30,8 @@ from app.infrastructure.repositories.plan_repository import SqlAlchemyPlanReposi
 from app.infrastructure.repositories.whatsapp_configuration_repository import (
     SqlAlchemyWhatsAppConfigurationRepository,
 )
-from app.infrastructure.settings import get_settings
+from app.infrastructure.settings import Settings, get_settings
+from app.infrastructure.whatsapp.meta_onboarding_client import MetaOnboardingClient
 from app.security.secret_cipher import (
     EnvironmentSecretCipher,
     SecretCipher,
@@ -84,3 +90,42 @@ def get_whatsapp_webhook_validation_service() -> (
         )
     finally:
         session_generator.close()
+
+
+def embedded_signup_enabled(settings: Settings) -> bool:
+    return bool(
+        settings.meta_app_id
+        and settings.meta_app_secret is not None
+        and settings.meta_app_secret.get_secret_value()
+        and settings.meta_embedded_signup_config_id
+        and settings.public_api_base_url
+    )
+
+
+def get_meta_onboarding_client() -> MetaOnboardingPort | None:
+    settings = get_settings()
+    if not embedded_signup_enabled(settings):
+        return None
+    assert settings.meta_app_secret is not None
+    return MetaOnboardingClient(
+        app_id=settings.meta_app_id,
+        app_secret=settings.meta_app_secret.get_secret_value(),
+        api_version=settings.whatsapp_api_version,
+        timeout_seconds=settings.whatsapp_meta_timeout_seconds,
+    )
+
+
+def get_whatsapp_embedded_signup_service(
+    configurations: Annotated[
+        WhatsAppConfigurationService, Depends(get_whatsapp_configuration_service)
+    ],
+    meta: Annotated[MetaOnboardingPort | None, Depends(get_meta_onboarding_client)],
+) -> WhatsAppEmbeddedSignupService:
+    settings = get_settings()
+    secret = settings.meta_app_secret
+    return WhatsAppEmbeddedSignupService(
+        configurations,
+        meta,
+        app_secret=secret.get_secret_value() if secret is not None else "",
+        public_api_base_url=settings.public_api_base_url,
+    )

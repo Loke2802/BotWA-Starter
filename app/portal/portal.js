@@ -314,6 +314,8 @@ const aiModelLabels = {
   "": "Predeterminado de la plataforma",
   "gpt-6-luna": "Luna",
   "gpt-6.1-terra": "Terra",
+  "claude-haiku-5-5": "Claude Haiku",
+  "claude-sonnet-5-5": "Claude Sonnet",
 };
 const sourceStatusLabels = { draft: "Borrador", published: "Publicada", archived: "Archivada" };
 

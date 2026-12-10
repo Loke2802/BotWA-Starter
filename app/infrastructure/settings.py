@@ -35,7 +35,12 @@ class Settings(BaseSettings):
     ai_daily_call_limit: int = Field(default=500, ge=1, le=5000)
     # Credits charged per AI response block, by model prefix; unknown models cost 1.
     ai_credit_rates: dict[str, int] = Field(
-        default_factory=lambda: {"gpt-6-luna": 1, "gpt-6.1-terra": 3}
+        default_factory=lambda: {
+            "gpt-6-luna": 1,
+            "gpt-6.1-terra": 3,
+            "claude-haiku-5-5": 1,
+            "claude-sonnet-5-5": 6,
+        }
     )
     ai_credit_block_tokens: int = Field(default=20000, ge=1000, le=1_000_000)
     # USD per 1M tokens as [input, output], by model prefix; empty = cost unknown.

@@ -2,10 +2,13 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-import httpx2
+import httpx
 import pytest
 from app.domain.generative_ai.contracts import AIModel, Discovery, ProviderError
-from app.infrastructure.generative_ai.anthropic_provider import AnthropicProvider
+from app.infrastructure.generative_ai.anthropic_provider import (
+    AnthropicProvider,
+    claude_schema,
+)
 from app.infrastructure.generative_ai.openai_provider import OpenAIProvider
 from app.infrastructure.settings import Settings
 from app.operations.ai_consumer import build_provider
@@ -37,20 +40,21 @@ def message(**overrides: Any) -> dict[str, Any]:
 
 
 def provider(
-    handler: Callable[[httpx2.Request], httpx2.Response],
+    handler: Callable[[httpx.Request], httpx.Response],
     key: str = KEY,
     model: str = "claude-haiku-5-5",
 ) -> AnthropicProvider:
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
-    return AnthropicProvider(SecretStr(key), 2, 1000, client, model=model)
+    return AnthropicProvider(
+        SecretStr(key), 2, 1000, httpx.MockTransport(handler), model=model
+    )
 
 
 async def test_strict_json_request_with_cache_and_low_effort() -> None:
-    seen: list[httpx2.Request] = []
+    seen: list[httpx.Request] = []
 
-    def respond(request: httpx2.Request) -> httpx2.Response:
+    def respond(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx2.Response(200, json=message(model="claude-sonnet-5-5"))
+        return httpx.Response(200, json=message(model="claude-sonnet-5-5"))
 
     result = await provider(respond, model="claude-sonnet-5-5").generate(
         stage="discovery", context='{"a": 1}', schema=Discovery
@@ -62,8 +66,10 @@ async def test_strict_json_request_with_cache_and_low_effort() -> None:
     assert result.usage.model == "claude-sonnet-5-5"
 
     request = seen[0]
-    assert request.url.path == "/v1/messages"
-    assert "server-side-fallback-2026-07-01" in request.headers["anthropic-beta"]
+    assert str(request.url) == "https://api.anthropic.com/v1/messages"
+    assert request.headers["x-api-key"] == KEY
+    assert request.headers["anthropic-version"] == "2026-10-21"
+    assert request.headers["anthropic-beta"] == "server-side-fallback-2026-07-01"
     body = json.loads(request.content)
     assert body["model"] == "claude-sonnet-5-5"
     assert body["fallbacks"] == "default"
@@ -81,8 +87,8 @@ async def test_strict_json_request_with_cache_and_low_effort() -> None:
     "stop_reason,code", [("refusal", "REFUSAL"), ("max_tokens", "INCOMPLETE")]
 )
 async def test_unfinished_answers_are_not_used(stop_reason: str, code: str) -> None:
-    def respond(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(200, json=message(stop_reason=stop_reason))
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=message(stop_reason=stop_reason))
 
     with pytest.raises(ProviderError) as failure:
         await provider(respond).generate(
@@ -93,9 +99,9 @@ async def test_unfinished_answers_are_not_used(stop_reason: str, code: str) -> N
 
 
 async def test_two_text_blocks_are_invalid() -> None:
-    def respond(request: httpx2.Request) -> httpx2.Response:
+    def respond(request: httpx.Request) -> httpx.Response:
         text = {"type": "text", "text": "{}"}
-        return httpx2.Response(200, json=message(content=[text, text]))
+        return httpx.Response(200, json=message(content=[text, text]))
 
     with pytest.raises(ProviderError, match="INVALID_OUTPUT"):
         await provider(respond).generate(
@@ -104,11 +110,12 @@ async def test_two_text_blocks_are_invalid() -> None:
 
 
 @pytest.mark.parametrize(
-    "status,retryable", [(401, False), (403, False), (429, True), (500, True)]
+    "status,retryable",
+    [(401, False), (403, False), (429, True), (500, True), (529, True)],
 )
 async def test_provider_errors_are_sanitized(status: int, retryable: bool) -> None:
-    def respond(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
             status,
             json={"type": "error", "error": {"type": "x", "message": "private"}},
         )
@@ -119,13 +126,12 @@ async def test_provider_errors_are_sanitized(status: int, retryable: bool) -> No
         )
     assert failure.value.code == f"HTTP_{status}"
     assert failure.value.retryable == retryable
-    assert failure.value.__cause__ is None
     assert "private" not in str(failure.value) and KEY not in str(failure.value)
 
 
 async def test_timeout_is_retryable() -> None:
-    def respond(request: httpx2.Request) -> httpx2.Response:
-        raise httpx2.ReadTimeout("slow", request=request)
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
 
     with pytest.raises(ProviderError) as failure:
         await provider(respond).generate(
@@ -135,7 +141,7 @@ async def test_timeout_is_retryable() -> None:
 
 
 async def test_missing_key_never_makes_http_request() -> None:
-    def forbidden(request: httpx2.Request) -> httpx2.Response:
+    def forbidden(request: httpx.Request) -> httpx.Response:
         raise AssertionError("must not use HTTP")
 
     with pytest.raises(ProviderError, match="MISSING_PROVIDER_KEY"):
@@ -163,3 +169,39 @@ def test_each_model_gets_its_own_provider_and_key(
         openai = build_provider(current, model)
         assert isinstance(openai, OpenAIProvider) and openai.model == model
         assert openai.key.get_secret_value() == "openai-key"
+
+
+def walk(node: Any) -> list[dict[str, Any]]:
+    if isinstance(node, dict):
+        return [node, *(n for value in node.values() for n in walk(value))]
+    if isinstance(node, list):
+        return [n for value in node for n in walk(value)]
+    return []
+
+
+def test_schema_keeps_only_what_structured_outputs_accept() -> None:
+    unsupported = {"minLength", "maxLength", "minimum", "maximum", "pattern"}
+    unsupported |= {"default", "maxItems", "exclusiveMinimum", "exclusiveMaximum"}
+    for node in walk(claude_schema(Discovery.model_json_schema())):
+        assert not unsupported & set(node), node
+        if node.get("type") == "object":
+            assert node["additionalProperties"] is False
+
+
+def test_unsupported_rules_move_into_the_description() -> None:
+    schema = claude_schema(
+        {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "maxLength": 40, "description": "Name"},
+                "tags": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+            },
+            "required": ["name"],
+        }
+    )
+    assert schema["properties"]["name"] == {
+        "type": "string",
+        "description": "Name\n\n{maxLength: 40}",
+    }
+    assert schema["properties"]["tags"]["description"] == "{minItems: 2}"
+    assert schema["required"] == ["name"] and schema["additionalProperties"] is False

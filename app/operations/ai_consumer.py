@@ -31,7 +31,9 @@ from app.application.whatsapp_live.website_reminders import (
 )
 from app.domain.channel.contracts import OutboundChannelMessage, ResolvedChannelContext
 from app.domain.generative_ai.contracts import AIModel, ProviderError
+from app.domain.generative_ai.ports import AIProvider
 from app.infrastructure.database import SessionLocal
+from app.infrastructure.generative_ai.anthropic_provider import AnthropicProvider
 from app.infrastructure.generative_ai.openai_provider import OpenAIProvider
 from app.infrastructure.models.ai_generation import (
     AIJobModel,
@@ -50,7 +52,7 @@ from app.infrastructure.repositories.human_handoff_repository import (
     HumanHandoffRepository,
 )
 from app.infrastructure.repositories.plan_repository import SqlAlchemyPlanRepository
-from app.infrastructure.settings import get_settings
+from app.infrastructure.settings import Settings, get_settings
 from app.infrastructure.unit_of_work import atomic_transport
 from app.security.secret_cipher import EnvironmentSecretCipher, SecretCipherError
 
@@ -387,21 +389,34 @@ def report_queue(service: AIService) -> None:
     logger.info("ai_worker_metrics", **metrics)
 
 
-def run_ai_lane(stop_event: Event, *, once: bool = False) -> None:
-    settings = get_settings()
-    if not settings.ai_enabled:
-        return
-    if settings.ai_openai_api_key is None:
-        logger.error("ai_configuration_error", error_code="MISSING_PROVIDER_KEY")
-    providers = {
-        model: OpenAIProvider(
-            settings.ai_openai_api_key or SecretStr(""),
+def build_provider(settings: Settings, model: AIModel) -> AIProvider:
+    if model.startswith("claude-"):
+        return AnthropicProvider(
+            settings.ai_anthropic_api_key or SecretStr(""),
             settings.ai_timeout_seconds,
             settings.ai_max_output_tokens,
             model=model,
         )
-        for model in get_args(AIModel)
-    }
+    return OpenAIProvider(
+        settings.ai_openai_api_key or SecretStr(""),
+        settings.ai_timeout_seconds,
+        settings.ai_max_output_tokens,
+        model=model,
+    )
+
+
+def run_ai_lane(stop_event: Event, *, once: bool = False) -> None:
+    settings = get_settings()
+    if not settings.ai_enabled:
+        return
+    default_key = (
+        settings.ai_anthropic_api_key
+        if settings.ai_model.startswith("claude-")
+        else settings.ai_openai_api_key
+    )
+    if default_key is None:
+        logger.error("ai_configuration_error", error_code="MISSING_PROVIDER_KEY")
+    providers = {model: build_provider(settings, model) for model in get_args(AIModel)}
     service = AIService(
         SessionLocal,
         settings,

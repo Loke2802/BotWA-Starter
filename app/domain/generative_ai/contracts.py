@@ -5,7 +5,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 type PilotRecipient = Annotated[str, Field(pattern=r"^[1-9][0-9]{7,14}$")]
-AIModel = Literal["gpt-6-luna", "gpt-6.1-terra"]
+AIModel = Literal[
+    "gpt-6-luna", "gpt-6.1-terra", "claude-haiku-5-5", "claude-sonnet-5-5"
+]
 
 
 class StrictModel(BaseModel):
